@@ -1,0 +1,11 @@
+{
+  "name": "bibliotheque-api",
+  "version": "1.0.0",
+  "description": "API REST de gestion d'une bibliotheque, construite pas a pas avec Node.js et Express",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "license": "MIT"
+}
