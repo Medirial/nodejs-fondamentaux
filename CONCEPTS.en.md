@@ -236,3 +236,85 @@ export async function ajouterAuFichier(chemin, element) {
 The default value of `lireJson` handles the first run, so no separate branch is needed. Note
 that the whole array is read and written back on every call, which is acceptable here and is
 exactly the limitation the SQLite steps will remove.
+
+
+## 04 HTTP server with the native http module
+
+### The problem
+
+A framework hides how an HTTP server actually works. Before reaching for Express, it is
+worth spending one step writing the server by hand, because everything Express does later is
+a shortcut over these exact objects. Without that step, `res.json` looks like magic and a
+missing `Content-Type` header becomes impossible to diagnose.
+
+### The idea
+
+`createServer` from `node:http` takes a function called for every request, with two
+arguments. `req` is a readable stream carrying `method`, `url` and `headers`. `res` is a
+writable stream on which you set the status code and the headers with `writeHead`, then send
+the body with `end`. Nothing else happens automatically: the module knows only text, so
+serialising an object and announcing its media type is the caller's job.
+
+Routing at this level is a series of comparisons on `req.method` and on the path. There is
+no route table, no parameter extraction, no ordering rules, only `if` statements you write
+yourself.
+
+### In this project
+
+`src/index.js` defines `PORT = 3000` and a helper that concentrates the
+repetitive part:
+
+```js
+function repondreJson(res, statut, donnees) {
+  res.writeHead(statut, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(donnees));
+}
+```
+
+The handler parses the URL with `new URL(req.url, 'http://localhost')`. The base is
+artificial: `req.url` never contains the host, but the `URL` constructor requires an
+absolute URL, so a dummy base buys a real parser for the path and the query string.
+
+Any method other than `GET` returns 405 immediately. `GET /` answers 200 with
+`Content-Type: text/plain` and the text `API Bibliotheque`. `GET /api/livres` returns the
+serialised array. A path starting with `/api/livres/` is split on `/`, and index 3 holds the
+identifier:
+
+```js
+const id = Number(chemin.split('/')[3]);
+```
+
+That manual slicing is precisely what the Express router removes at step 6. Unknown paths
+answer 404 in JSON, and the data still comes from `src/lib/catalogue.js`.
+
+### Common mistake
+
+Sending the response and forgetting to `return`. Execution continues into the next `if`,
+a second `writeHead` runs, and Node throws `ERR_HTTP_HEADERS_SENT`, an error whose message
+never mentions the branch that answered first. Every branch in this file ends with `return`
+for that reason.
+
+The other frequent mistake is passing an object straight to `res.end`. It is converted with
+`String()`, so the client receives `[object Object]` with a 200 status and no obvious clue.
+
+### Exercise
+
+Add a `GET /api/livres/disponibles` route returning only the available books, and make sure
+it does not collide with the `/api/livres/:id` branch.
+
+Solution.
+
+```js
+if (chemin === '/api/livres/disponibles') {
+  repondreJson(res, 200, listerLivres().filter((livre) => livre.disponible));
+  return;
+}
+
+if (chemin.startsWith('/api/livres/')) {
+  // ...
+}
+```
+
+Order decides the outcome. Placed after the `startsWith` branch, the new route would never
+run: `Number('disponibles')` is `NaN`, no book matches, and the client would get a 404. The
+fixed path must be tested before the parameterised one, a rule that stays true with Express.
