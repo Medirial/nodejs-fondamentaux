@@ -5,7 +5,7 @@ exercise completed.
 
 - [x] step-01-initialisation-du-projet : hand written package.json with type module, start script, .gitignore and a first src/index.js
 - [x] step-02-modules-esm-et-commonjs : named and default exports in src/lib, a CommonJS twin in src/legacy, and __dirname rebuilt from import.meta.url
-- [ ] step-03-systeme-de-fichiers-avec-fs-promises : reads and writes data/livres.json with fs/promises, handles ENOENT and adds the export:catalogue script
+- [x] step-03-systeme-de-fichiers-avec-fs-promises : reads and writes data/livres.json with fs/promises, handles ENOENT and adds the export:catalogue script
 - [ ] step-04-serveur-http-natif : serves the catalogue over node:http with manual routing, status codes and hand written JSON
 - [ ] step-05-premiers-pas-avec-express : rewrites the same API with Express 4, app.get, req.params and res.json
 - [ ] step-06-routing-avec-express-router : moves the book routes into an express.Router mounted on /api/livres and filters on req.query.disponible
