@@ -76,3 +76,81 @@ Solution.
 Node 20 ships `--watch`, so nodemon is not needed for this. The command to run it is
 `npm run dev`, not `npm dev`: npm only exposes a handful of scripts as direct subcommands,
 `start`, `test`, `stop` and `restart`. Every other name needs the explicit `run` prefix.
+
+
+## 02 ES modules versus CommonJS
+
+### The problem
+
+Node has carried two module systems for years. Older code and a large part of npm use
+CommonJS, with `require` and `module.exports`. The standard adopted by the language itself
+uses `import` and `export`. The two are not interchangeable, they resolve paths differently,
+and the variables one of them offers for free do not exist in the other. Reading a tutorial
+written for the wrong system is a common way to lose an afternoon.
+
+### The idea
+
+An ES module declares its exports statically, which means Node knows what a file provides
+before running it. A module can expose several named exports, or one default export, or
+both. Named exports are imported inside braces and keep their name, the default export is
+imported without braces under any name the caller chooses.
+
+Two rules surprise newcomers. Relative imports need the file extension, `./format.js` and
+not `./format`. And `__dirname` and `__filename` do not exist: an ES module receives
+`import.meta.url`, a `file://` URL, which `fileURLToPath` from `node:url` converts into a
+real path.
+
+### In this project
+
+`src/lib/catalogue.js` uses named exports: the array `livres` holding three objects of shape
+`{ id, titre, auteur, annee, disponible }`, plus `listerLivres()` and
+`trouverLivreParId(id)`. The array lives in memory, so it resets on every restart, and a
+comment says so: this is precisely the problem steps 12 and 15 will solve.
+
+`src/lib/format.js` exports one function, `formaterLivre(livre)`, as a default export. One
+useful thing per module is exactly the case where a default export is justified.
+
+`src/legacy/exemple.cjs` does the same work in CommonJS, only as a comparison point. The
+`.cjs` extension forces Node to read it as CommonJS even though `package.json` declares
+`"type": "module"`. It prints `__dirname`, which it gets for free.
+
+`src/index.js` imports both styles side by side, then rebuilds the path of the `src` folder:
+
+```js
+const cheminFichier = fileURLToPath(import.meta.url);
+const dossierSrc = path.dirname(cheminFichier);
+```
+
+### Common mistake
+
+Writing `import { formaterLivre } from './format.js'` when the module uses a default export.
+The import resolves to `undefined` and the failure only shows up at call time, with a
+`formaterLivre is not a function` that points at the wrong line. The mirror mistake is
+`import catalogue from './catalogue.js'` on a module that only has named exports.
+
+Passing `import.meta.url` straight to `path.dirname` is the other trap. On Windows the URL
+looks like `file:///C:/Perso/...`, which no filesystem call accepts, and the error message
+mentions a path that looks almost correct.
+
+### Exercise
+
+Add a named export `compterLivres()` to `src/lib/catalogue.js` and use it in `src/index.js`,
+without touching the existing import line for `formaterLivre`.
+
+Solution.
+
+```js
+// src/lib/catalogue.js
+export function compterLivres() {
+  return livres.length;
+}
+
+// src/index.js
+import { listerLivres, compterLivres } from './lib/catalogue.js';
+import formaterLivre from './lib/format.js';
+
+console.log(`${compterLivres()} livres au catalogue`);
+```
+
+Named imports accumulate inside the same braces, so only the first import line changes. The
+default import stays on its own line because a file can have at most one default export.
