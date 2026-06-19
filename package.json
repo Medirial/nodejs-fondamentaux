@@ -8,5 +8,8 @@
     "start": "node src/index.js",
     "export:catalogue": "node scripts/exporter-catalogue.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.2"
+  }
 }
