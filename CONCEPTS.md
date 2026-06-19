@@ -64,3 +64,65 @@ Solution.
 ```
 
 `node -e` execute directement le code passe en argument, ce qui evite un fichier pour trois mots. `process.cwd()` renvoie le dossier depuis lequel la commande est lancee, et non le dossier du fichier execute. npm lancant toujours ses scripts a la racine du projet, les deux coincident ici, mais la distinction redeviendra importante a l'etape 03, quand il faudra construire des chemins fiables vers `data/`.
+
+
+## 02 Modules ESM et comparaison avec CommonJS
+
+### Le probleme
+Tout le code d'une application ne peut pas tenir dans un seul fichier. Il faut donc decouper, et decider ce que chaque fichier rend visible aux autres.
+
+Node a longtemps connu un seul systeme, CommonJS, avec `require` et `module.exports`. Les modules ES, standardises par le langage, utilisent `import` et `export`. Les deux coexistent aujourd'hui dans le meme moteur, avec des regles differentes, et confondre les deux produit des erreurs difficiles a lire pour un debutant.
+
+Autre surprise du passage en ESM: `__dirname` et `__filename`, disponibles partout en CommonJS, n'existent plus.
+
+### Le principe
+Un module ES expose ce qu'il veut par `export`. Un export nomme peut etre multiple et s'importe entre accolades, sous son nom exact. Un export par defaut est unique dans le fichier et s'importe sans accolades, sous le nom que choisit l'appelant.
+
+Le choix n'est pas cosmetique: un module qui expose plusieurs fonctions liees utilise des exports nommes, un module qui n'a qu'une seule raison d'exister utilise l'export par defaut.
+
+En ESM, l'extension du fichier est obligatoire dans le chemin d'import. `import './lib/catalogue.js'` fonctionne, `import './lib/catalogue'` echoue. La resolution suit la specification des URL, pas les conventions historiques de Node.
+
+Pour retrouver le chemin du fichier courant, ESM fournit `import.meta.url`, qui contient une URL de la forme `file:///...`. La fonction `fileURLToPath` de `node:url` la convertit en chemin systeme exploitable par `node:path`.
+
+### Dans le projet
+`src/lib/catalogue.js` exporte en nomme le tableau `livres` et les fonctions `listerLivres()` et `trouverLivreParId(id)`. Le tableau contient trois objets de forme `{ id, titre, auteur, annee, disponible }` et vit uniquement en memoire, ce qui est assume: c'est le probleme que resoudront les etapes 12 et 14.
+
+`src/lib/format.js` n'expose qu'une fonction, `formaterLivre(livre)`, et le fait donc en export par defaut. Elle produit une ligne du type `#1 Le Petit Prince, Antoine de Saint-Exupery (1943) [disponible]`.
+
+`src/index.js` importe les deux modules avec les deux syntaxes, ce qui met la difference sous les yeux.
+
+```js
+import { listerLivres } from './lib/catalogue.js';
+import formaterLivre from './lib/format.js';
+```
+
+Il reconstruit ensuite le dossier courant, faute de `__dirname`.
+
+```js
+const cheminFichier = fileURLToPath(import.meta.url);
+const dossierSrc = path.dirname(cheminFichier);
+```
+
+`src/legacy/exemple.cjs` refait le meme travail en CommonJS, avec `require` et `module.exports`. Il n'est pas utilise par l'application et sert uniquement de point de comparaison, executable par `node src/legacy/exemple.cjs`. Son extension `.cjs` force Node a le lire en CommonJS malgre le `"type": "module"` du `package.json`.
+
+### Piege courant
+Melanger les deux syntaxes dans un meme fichier ne fonctionne pas: un `require` dans un fichier ESM leve `require is not defined in ES module scope`, et un `import` dans un fichier CommonJS est une erreur de syntaxe.
+
+Autre confusion frequente: croire qu'un export par defaut et un export nomme du meme nom sont interchangeables. `import { formaterLivre } from './format.js'` echoue si le module utilise `export default`, alors que le fichier importe est bien le bon.
+
+### Exercice
+Ajouter a `src/lib/catalogue.js` une fonction `compterDisponibles()` qui renvoie le nombre de livres disponibles, l'exporter et l'utiliser dans `src/index.js` sans toucher a la ligne d'import existante.
+
+Solution.
+
+```js
+export function compterDisponibles() {
+  return livres.filter((livre) => livre.disponible).length;
+}
+```
+
+Cote appelant, le nom s'ajoute entre les accolades deja presentes, ce qui est precisement l'avantage des exports nommes.
+
+```js
+import { compterDisponibles, listerLivres } from './lib/catalogue.js';
+```

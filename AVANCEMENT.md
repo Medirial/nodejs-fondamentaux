@@ -3,7 +3,7 @@
 Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee quand la branche correspondante est terminee.
 
 - [x] step-01-initialisation-du-projet : squelette du depot, package.json en type module, script start et .gitignore
-- [ ] step-02-modules-esm-et-commonjs : imports nommes et par defaut, comparaison avec require, import.meta.url a la place de __dirname
+- [x] step-02-modules-esm-et-commonjs : imports nommes et par defaut, comparaison avec require, import.meta.url a la place de __dirname
 - [ ] step-03-systeme-de-fichiers-avec-fs-promises : lecture et ecriture de JSON avec fs/promises, chemins absolus, gestion du code ENOENT
 - [ ] step-04-serveur-http-natif : serveur createServer, routage manuel sur req.method et req.url, codes de statut et en-tetes ecrits a la main
 - [ ] step-05-premiers-pas-avec-express : reecriture avec Express 4, app.get, res.json, req.params et app.listen
