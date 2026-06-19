@@ -242,3 +242,70 @@ if (chemin === '/api/livres/disponibles') {
 ```
 
 Le point important est la position de ce bloc: il doit etre teste avant `chemin.startsWith('/api/livres/')`, sinon `disponibles` serait traite comme un identifiant, `Number('disponibles')` donnerait `NaN` et la reponse serait un 404. La priorite des routes fixes sur les routes parametrees est une regle qui reviendra a chaque etape de routage.
+
+
+## 05 Premier serveur Express
+
+### Le probleme
+Le serveur natif fonctionne, mais chaque reponse coute trois lignes de ceremonie, chaque route ajoute un `if`, et l'extraction d'un identifiant repose sur un index de tableau ecrit en dur. Le code de plomberie occupe plus de place que la logique.
+
+Ce cout ne se voit pas sur quatre routes. Il devient ingerable des qu'il y a des ressources imbriquees, des methodes multiples et des parametres de requete.
+
+### Le principe
+Express est une couche mince posee sur `node:http`. Elle ne remplace pas le module natif, elle l'organise.
+
+Une application se cree avec `express()`. Chaque route se declare avec une methode qui porte le nom du verbe HTTP, `app.get`, `app.post`, et recoit un chemin puis un gestionnaire `(req, res)`.
+
+Express enrichit les objets de Node. `res.json(valeur)` serialise, pose l'en-tete `Content-Type: application/json` et termine la reponse. `res.status(code)` fixe le statut et se chaine. `req.params` contient les segments d'URL nommes dans le motif de la route.
+
+Le serveur demarre avec `app.listen(port, callback)`, qui appelle `http.createServer` en interne.
+
+### Dans le projet
+`src/index.js` est reecrit avec Express, installe par `npm install express@4`, et le fichier gagne une entree `dependencies` dans `package.json`.
+
+Les trois routes de l'etape precedente tiennent desormais en quelques lignes.
+
+```js
+app.get('/api/livres/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const livre = trouverLivreParId(id);
+
+  if (!livre) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.json(livre);
+});
+```
+
+Le motif `:id` remplace le decoupage manuel de chaine. La conversion par `Number` reste indispensable, car un parametre d'URL arrive toujours sous forme de chaine.
+
+La route racine renvoie `{ message: 'API Bibliotheque', version: '1.0.0' }` et non plus du texte brut, ce qui rend l'API homogene.
+
+Tout le routage manuel, les `writeHead` et les `JSON.stringify` disparaissent. Les donnees restent celles du tableau en memoire de `src/lib/catalogue.js`, et les memes commandes `curl` qu'a l'etape 04 donnent les memes reponses.
+
+### Piege courant
+Croire que `res.json()` accepte un objet quelconque. Une valeur circulaire, une instance de `Map` ou un `BigInt` echouent a la serialisation, avec une erreur qui semble venir d'Express alors qu'elle vient de `JSON.stringify`.
+
+Autre piege, plus courant encore: oublier que `req.params.id` est une chaine. `livre.id === req.params.id` compare un nombre a une chaine et vaut toujours faux, sans aucun message d'erreur. Le bug se manifeste par un 404 sur un livre qui existe.
+
+### Exercice
+Ajouter une route `GET /api/livres/:id/resume` qui renvoie `{ id, resume }` ou `resume` est la chaine produite par `formaterLivre`, et un 404 si le livre n'existe pas.
+
+Solution.
+
+```js
+app.get('/api/livres/:id/resume', (req, res) => {
+  const livre = trouverLivreParId(Number(req.params.id));
+
+  if (!livre) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.json({ id: livre.id, resume: formaterLivre(livre) });
+});
+```
+
+Aucun conflit avec `GET /api/livres/:id`: Express compare d'abord le nombre de segments du chemin. La duplication du bloc 404, en revanche, saute aux yeux et annonce le besoin des etapes 09 et 10.

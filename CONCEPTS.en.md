@@ -318,3 +318,87 @@ if (chemin.startsWith('/api/livres/')) {
 Order decides the outcome. Placed after the `startsWith` branch, the new route would never
 run: `Number('disponibles')` is `NaN`, no book matches, and the client would get a 404. The
 fixed path must be tested before the parameterised one, a rule that stays true with Express.
+
+
+## 05 First Express server
+
+### The problem
+
+The hand written server of step 4 works, but most of its code has nothing to do with the
+library. Splitting a path on slashes, serialising by hand, setting `Content-Type` on every
+answer, returning after each branch: that is plumbing, repeated identically in every Node
+project ever written. It is also where the bugs are, since every branch is an opportunity to
+forget a header or a `return`.
+
+### The idea
+
+Express is a thin layer over `node:http`. It keeps the same `req` and `res` objects and adds
+three things that matter here. A declarative route table, where a method and a path pattern
+map to a handler. Automatic extraction of path parameters into `req.params`. And richer
+response helpers, where `res.json(valeur)` serialises, sets the JSON media type and ends the
+response in one call, while `res.status(code)` returns `res` so calls chain.
+
+An Express application is an object built by `express()`, on which routes are declared, and
+which is finally handed to `app.listen`.
+
+### In this project
+
+`package.json` gains `express` in `^4.22.2` under `dependencies`, installed
+with `npm install express@4`.
+
+`src/index.js` is rewritten around three routes. `GET /` answers
+`res.json({ message: 'API Bibliotheque', version: '1.0.0' })`, and the root is now JSON
+rather than plain text. `GET /api/livres` answers `res.json(listerLivres())`.
+`GET /api/livres/:id` reads the parameter:
+
+```js
+const id = Number(req.params.id);
+const livre = trouverLivreParId(id);
+
+if (!livre) {
+  res.status(404).json({ erreur: 'Livre introuvable' });
+  return;
+}
+
+res.json(livre);
+```
+
+Every `writeHead`, every `JSON.stringify` and the whole manual dispatch chain disappear. The
+data still comes from the in memory array in `src/lib/catalogue.js`, so the responses are
+byte for byte the ones of step 4, obtained with far less code. Comparing the two branches
+with `git diff` is the most convincing part of this step.
+
+### Common mistake
+
+Forgetting that route parameters are always strings. `req.params.id` is `'2'`, and
+`livres.find((livre) => livre.id === '2')` returns `undefined` because `===` compares types
+too. The bug looks like a missing book, not like a type problem, which is why the explicit
+`Number()` is written on its own line here.
+
+The second mistake is installing Express 5 while following material written for Express 4.
+The pin `express@4` in this project is deliberate: error handling of async functions, covered
+at step 9, behaves differently in version 5.
+
+### Exercise
+
+Add `GET /api/livres/:id/auteur` returning only `{ auteur }` for a book, and a 404 with the
+same shape as the other routes when the book does not exist.
+
+Solution.
+
+```js
+app.get('/api/livres/:id/auteur', (req, res) => {
+  const livre = trouverLivreParId(Number(req.params.id));
+
+  if (!livre) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.json({ auteur: livre.auteur });
+});
+```
+
+Express matches routes segment by segment, so `/api/livres/:id` and `/api/livres/:id/auteur`
+never overlap: they do not have the same number of segments. The duplicated 404 block is
+starting to itch, and step 9 removes it for good.
