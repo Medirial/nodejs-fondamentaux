@@ -184,3 +184,61 @@ export async function ajouterDansFichier(chemin, livre) {
 ```
 
 Le cycle lire, modifier, reecrire est la seule facon d'ajouter une ligne a un fichier JSON, faute de pouvoir ecrire au milieu d'un document structure. C'est aussi la limite principale de cette approche, celle qui justifiera le passage a SQLite a l'etape 14.
+
+
+## 04 Serveur HTTP avec le module natif http
+
+### Le probleme
+Le catalogue n'est consultable que par la personne qui lance le programme dans son terminal. Pour qu'il soit interrogeable a distance, il faut ecouter sur un port et repondre en HTTP.
+
+Avant de prendre un cadre applicatif, il est utile de voir ce que Node fait seul. Sinon Express reste une boite magique dont on ne sait pas quelle partie du travail elle remplace.
+
+### Le principe
+`node:http` fournit `createServer(gestionnaire)`. Le gestionnaire recoit deux objets: `req`, qui decrit la requete entrante (`method`, `url`, `headers`), et `res`, sur lequel on ecrit la reponse.
+
+Une reponse HTTP se compose d'un code de statut, d'en-tetes et d'un corps. Rien n'est automatique: on ecrit le statut et les en-tetes avec `res.writeHead`, puis le corps avec `res.end`. Le module ne connait que du texte, donc la serialisation JSON est a notre charge, tout comme l'en-tete `Content-Type` qui l'annonce.
+
+Les codes de statut portent du sens et ne sont pas decoratifs. 200 pour un succes, 404 pour une ressource inconnue, 405 pour une methode non autorisee sur un chemin qui existe.
+
+Le routage, enfin, consiste a choisir quoi faire selon la methode et le chemin. Sans bibliotheque, cela se traduit par une suite de `if` et par du decoupage de chaine.
+
+### Dans le projet
+`src/index.js` demarre le serveur sur le port 3000, defini par une constante `PORT` en haut du fichier, et affiche l'URL d'ecoute au demarrage.
+
+Une fonction locale `repondreJson(res, statut, donnees)` factorise ce que le module natif impose a chaque reponse.
+
+```js
+res.writeHead(statut, { 'Content-Type': 'application/json' });
+res.end(JSON.stringify(donnees));
+```
+
+Le chemin est extrait avec `new URL(req.url, 'http://localhost')`. La base est arbitraire: `req.url` ne contient jamais le domaine, mais le constructeur `URL` en exige un, et on gagne en echange un parseur correct pour la chaine de requete.
+
+Le routage manuel suit ensuite quatre branches: `GET /` renvoie du texte brut, `GET /api/livres` renvoie la liste serialisee, `GET /api/livres/:id` extrait l'identifiant par decoupage et repond 200 ou 404, et tout le reste tombe en 404. Une methode autre que GET est refusee en 405 avant tout le reste.
+
+```js
+const id = Number(chemin.split('/')[3]);
+```
+
+Cette ligne resume la fragilite de l'approche: l'index 3 depend de la forme exacte de l'URL, et rien ne le documente.
+
+Les donnees viennent toujours de `src/lib/catalogue.js`. `src/lib/fichiers.js`, `scripts/exporter-catalogue.js` et `src/legacy/exemple.cjs` restent en place sans modification.
+
+### Piege courant
+Oublier `return` apres avoir repondu. Le code continue, atteint une seconde reponse et Node leve `ERR_HTTP_HEADERS_SENT`. Chaque branche du routage doit se terminer explicitement.
+
+Autre erreur classique: comparer `chemin` a `'/api/livres/'` avec une barre finale, ou l'inverse. HTTP considere `/api/livres` et `/api/livres/` comme deux chemins distincts, et un routage ecrit a la main ne pardonne pas cette nuance.
+
+### Exercice
+Ajouter une route `GET /api/livres/disponibles` qui renvoie uniquement les livres disponibles, sans casser `GET /api/livres/:id`.
+
+Solution.
+
+```js
+if (chemin === '/api/livres/disponibles') {
+  repondreJson(res, 200, listerLivres().filter((livre) => livre.disponible));
+  return;
+}
+```
+
+Le point important est la position de ce bloc: il doit etre teste avant `chemin.startsWith('/api/livres/')`, sinon `disponibles` serait traite comme un identifiant, `Number('disponibles')` donnerait `NaN` et la reponse serait un 404. La priorite des routes fixes sur les routes parametrees est une regle qui reviendra a chaque etape de routage.
