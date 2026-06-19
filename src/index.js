@@ -5,6 +5,7 @@ import path from 'node:path';
 // sans accolades pour l'export par defaut. Noter l'extension .js obligatoire en ESM.
 import { listerLivres } from './lib/catalogue.js';
 import formaterLivre from './lib/format.js';
+import { cheminProjet, lireJson } from './lib/fichiers.js';
 
 const NOM_PROJET = 'bibliotheque-api';
 
@@ -18,7 +19,18 @@ const cheminFichier = fileURLToPath(import.meta.url);
 const dossierSrc = path.dirname(cheminFichier);
 console.log(`Dossier src : ${dossierSrc}`);
 
-console.log('\nCatalogue :');
+console.log('\nCatalogue en memoire :');
 for (const livre of listerLivres()) {
   console.log(formaterLivre(livre));
+}
+
+// await au premier niveau d'un module ESM est autorise, pas besoin d'envelopper
+// tout le fichier dans une fonction async comme on devait le faire en CommonJS.
+const livresDuFichier = await lireJson(cheminProjet('data', 'livres.json'));
+
+console.log('\nCatalogue relu depuis data/livres.json :');
+if (livresDuFichier.length === 0) {
+  console.log("Aucun livre, le fichier n'existe pas encore. Lancer npm run export:catalogue.");
+} else {
+  console.log(`${livresDuFichier.length} livres relus depuis le fichier.`);
 }

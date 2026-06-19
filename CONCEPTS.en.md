@@ -154,3 +154,85 @@ console.log(`${compterLivres()} livres au catalogue`);
 
 Named imports accumulate inside the same braces, so only the first import line changes. The
 default import stays on its own line because a file can have at most one default export.
+
+
+## 03 Reading and writing files with fs/promises
+
+### The problem
+
+Data held in a JavaScript array disappears when the process stops. The first durable storage
+available to a Node program is the filesystem, and JSON is the obvious format: the language
+already knows how to serialise and parse it. But file access brings three questions that the
+in memory array never asked. Where exactly is the file, since a relative path depends on the
+directory the command was launched from. What happens on the very first run, when the file
+does not exist yet. And how do you avoid blocking the whole process while the disk works.
+
+### The idea
+
+`node:fs/promises` exposes the same operations as `node:fs` but returns promises, so they
+compose with `async` and `await` instead of callbacks. A missing file is not a crash, it is
+an error carrying `code === 'ENOENT'`, and treating that one code specially is what turns a
+first run into a normal case rather than an exception.
+
+Paths must be built from a known anchor. Deriving them from the module location through
+`import.meta.url` gives the same result whatever the current working directory, unlike
+`process.cwd()`.
+
+### In this project
+
+`src/lib/fichiers.js` imports `readFile`, `writeFile` and `mkdir` from `node:fs/promises`
+and exposes three functions. `cheminProjet(...segments)` resolves a path from the project
+root, computed once at module load with `path.resolve(dossierLib, '..', '..')`. It stays
+synchronous because computing a path never touches the disk.
+
+`lireJson(chemin, valeurParDefaut = [])` reads the file in `utf-8`, parses it, and catches
+only `ENOENT`:
+
+```js
+if (erreur.code === 'ENOENT') {
+  return valeurParDefaut;
+}
+throw erreur;
+```
+
+Any other error is rethrown, otherwise a corrupted JSON file or a permission problem would
+silently look like an empty catalogue.
+
+`ecrireJson(chemin, donnees)` creates the parent directory with `mkdir` in recursive mode,
+then writes `JSON.stringify(donnees, null, 2)`. The indentation costs nothing and makes the
+file readable and diffable line by line.
+
+`scripts/exporter-catalogue.js` writes the in memory array to `data/livres.json`, and
+`package.json` gains `"export:catalogue": "node scripts/exporter-catalogue.js"`.
+`src/index.js` reads the file back with a top level `await`, allowed in an ES module without
+wrapping the file in an async function.
+
+### Common mistake
+
+Catching every error and returning the default value. The `try` block then hides real
+failures: a truncated file, a wrong encoding, a directory where a file was expected. The
+program keeps running on empty data and the bug surfaces much later, far from its cause.
+
+Forgetting `'utf-8'` on `readFile` is the other classic. Without it the function resolves to
+a `Buffer`, and `JSON.parse` happens to work on it through implicit conversion, which hides
+the mistake until a non ASCII character appears.
+
+### Exercise
+
+Write `ajouterAuFichier(chemin, element)` that appends one element to a JSON array stored in
+a file, even if the file does not exist yet.
+
+Solution.
+
+```js
+export async function ajouterAuFichier(chemin, element) {
+  const elements = await lireJson(chemin, []);
+  elements.push(element);
+  await ecrireJson(chemin, elements);
+  return elements;
+}
+```
+
+The default value of `lireJson` handles the first run, so no separate branch is needed. Note
+that the whole array is read and written back on every call, which is acceptable here and is
+exactly the limitation the SQLite steps will remove.

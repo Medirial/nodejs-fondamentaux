@@ -126,3 +126,61 @@ Cote appelant, le nom s'ajoute entre les accolades deja presentes, ce qui est pr
 ```js
 import { compterDisponibles, listerLivres } from './lib/catalogue.js';
 ```
+
+
+## 03 Lire et ecrire des fichiers avec fs/promises
+
+### Le probleme
+Les donnees du catalogue disparaissent a chaque arret du programme, puisqu'elles vivent dans un tableau en memoire. La premiere forme de persistance accessible est le fichier.
+
+Lire un fichier pose trois questions que le debutant decouvre souvent dans le desordre. Comment attendre une operation qui prend du temps sans bloquer le processus. Comment construire un chemin qui reste valide quel que soit le dossier depuis lequel on lance la commande. Et surtout, que faire au tout premier lancement, quand le fichier n'existe pas encore.
+
+### Le principe
+`node:fs/promises` expose les operations de fichiers sous forme de promesses, utilisables avec `async` et `await`. Node reste libre de traiter d'autres evenements pendant l'attente, contrairement aux versions synchrones en `...Sync`.
+
+Un chemin doit etre construit a partir de l'emplacement du fichier source, via `import.meta.url`, et non a partir de `process.cwd()`, qui depend du dossier d'ou la commande est lancee.
+
+Le format JSON n'est pas natif au disque: `JSON.parse` transforme le texte lu en valeurs JavaScript, `JSON.stringify` fait l'inverse. Le troisieme argument de `stringify` controle l'indentation, ce qui rend le fichier lisible et comparable dans un diff.
+
+Enfin, toutes les erreurs de fichier ne se valent pas. Node donne un code court dans `erreur.code`. `ENOENT` signifie que le fichier n'existe pas, cas parfaitement normal au premier demarrage. Toute autre erreur doit remonter telle quelle.
+
+### Dans le projet
+`src/lib/fichiers.js` regroupe ces trois preoccupations. `cheminProjet(...segments)` calcule une fois la racine du projet a partir de `import.meta.url` puis assemble les segments avec `path.resolve`. Elle reste synchrone, car calculer un chemin ne touche pas au disque.
+
+`lireJson(chemin, valeurParDefaut = [])` lit le fichier en utf-8, le parse, et distingue les deux familles d'erreurs.
+
+```js
+if (erreur.code === 'ENOENT') {
+  return valeurParDefaut;
+}
+throw erreur;
+```
+
+`ecrireJson(chemin, donnees)` cree le dossier parent avec `mkdir(..., { recursive: true })` avant d'ecrire, puis serialise avec une indentation de deux espaces.
+
+`scripts/exporter-catalogue.js` importe le tableau de `src/lib/catalogue.js` et l'ecrit dans `data/livres.json`. Le script vit hors de `src/` parce qu'il n'est pas charge par l'application: il s'appelle a la main avec `npm run export:catalogue`, entree ajoutee au bloc `scripts` du `package.json`.
+
+`src/index.js` relit ensuite le fichier et affiche le nombre de livres, avec un message explicite si le fichier n'existe pas encore. Il utilise `await` au premier niveau du module, ce qu'ESM autorise et que CommonJS interdisait.
+
+A ce stade le tableau en memoire reste la source de reference: le fichier n'est qu'une copie exportee.
+
+### Piege courant
+Ecrire `readFile(chemin)` sans preciser l'encodage renvoie un `Buffer`, pas une chaine. `JSON.parse` s'en accommode par conversion implicite, mais toute manipulation de texte ensuite devient surprenante. Passer `'utf-8'` leve l'ambiguite.
+
+Piege inverse: attraper toutes les erreurs pour renvoyer un tableau vide. Un fichier JSON casse ou un probleme de droits deviendrait alors invisible, et l'application repartirait silencieusement de zero en ecrasant les donnees existantes au prochain enregistrement.
+
+### Exercice
+Ecrire une fonction `ajouterDansFichier(chemin, livre)` qui ajoute un livre au fichier JSON sans ecraser ce qui s'y trouve deja, meme si le fichier n'existe pas encore.
+
+Solution.
+
+```js
+export async function ajouterDansFichier(chemin, livre) {
+  const livres = await lireJson(chemin, []);
+  livres.push(livre);
+  await ecrireJson(chemin, livres);
+  return livre;
+}
+```
+
+Le cycle lire, modifier, reecrire est la seule facon d'ajouter une ligne a un fichier JSON, faute de pouvoir ecrire au milieu d'un document structure. C'est aussi la limite principale de cette approche, celle qui justifiera le passage a SQLite a l'etape 14.
