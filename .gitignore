@@ -1,0 +1,13 @@
+# Dependances installees par npm, elles se reinstallent avec npm install
+node_modules/
+
+# Secrets et configuration locale de la machine
+.env
+
+# Bases SQLite generees, elles se recreent avec le script d'initialisation
+data/*.db
+data/*.db-journal
+
+# Sorties d'execution
+logs/
+coverage/
