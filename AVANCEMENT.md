@@ -8,7 +8,7 @@ Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee qu
 - [x] step-04-serveur-http-natif : serveur createServer, routage manuel sur req.method et req.url, codes de statut et en-tetes ecrits a la main
 - [x] step-05-premiers-pas-avec-express : reecriture avec Express 4, app.get, res.json, req.params et app.listen
 - [x] step-06-routing-avec-express-router : extraction des routes des livres dans un routeur monte sous un prefixe, filtre par req.query
-- [ ] step-07-middlewares-et-journalisation : chaine de middlewares, morgan, logger maison et mesure de la duree des requetes
+- [x] step-07-middlewares-et-journalisation : chaine de middlewares, morgan, logger maison et mesure de la duree des requetes
 - [ ] step-08-parsing-du-body-json : express.json, creation, modification et suppression de livres, codes 201 et 204
 - [ ] step-09-gestion-centralisee-des-erreurs : classe HttpError, asyncHandler, middleware 404 et middleware d'erreur a quatre arguments
 - [ ] step-10-architecture-en-couches : separation routes, controleurs et services, et extraction du demarrage dans src/server.js

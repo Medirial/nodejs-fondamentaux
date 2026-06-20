@@ -378,3 +378,82 @@ router.get('/', (req, res) => {
 ```
 
 Les filtres s'appliquent l'un apres l'autre sur un resultat intermediaire, ce qui les rend independants. La conversion par `Number` reste obligatoire pour la meme raison qu'a l'etape 05. Une annee non numerique donnera une liste vide plutot qu'une erreur, faute de validation: ce manque sera comble a l'etape 11.
+
+
+## 07 Middlewares et journalisation des requetes
+
+### Le probleme
+Un serveur qui ne dit rien est un serveur qu'on ne peut pas diagnostiquer. Quand une requete echoue, il faut savoir quelle route a ete appelee, avec quelle methode, quel statut a ete renvoye et combien de temps la reponse a pris.
+
+Ecrire ces lignes de journal dans chaque gestionnaire est hors de question: le code de diagnostic serait duplique partout et oublie sur la moitie des routes.
+
+### Le principe
+Un middleware est une fonction `(req, res, next)` inseree dans la chaine de traitement d'une requete. Elle peut lire et modifier `req` et `res`, puis passer la main avec `next()`, ou repondre elle meme et interrompre la chaine.
+
+L'ordre de declaration est l'ordre d'execution. Un middleware enregistre avant les routes voit passer toutes les requetes; enregistre apres, il ne voit que ce qu'aucune route n'a traite.
+
+Un middleware qui n'appelle ni `next()` ni une methode de reponse laisse la requete suspendue jusqu'au delai d'attente du client. C'est l'erreur la plus courante et la plus silencieuse.
+
+La duree d'une requete ne peut pas se mesurer dans le corps du middleware, puisque la reponse n'est pas encore partie. Il faut s'abonner a l'evenement `finish` de `res`, emis quand le dernier octet a ete remis au systeme.
+
+### Dans le projet
+`morgan`, installe par `npm install morgan`, est un middleware tiers de journalisation. Son format `dev` produit une ligne courte et coloree, adaptee au terminal.
+
+`src/lib/logger.js` est un logger maison de quelques lignes. Il montre qu'un logger n'est rien d'autre qu'une fonction qui met en forme puis ecrit quelque part: horodatage ISO, niveau en majuscules, message, details optionnels. Il expose `info`, `warn` et `error`.
+
+`src/middlewares/journal.js` mesure la duree de chaque requete.
+
+```js
+const debut = process.hrtime.bigint();
+
+res.on('finish', () => {
+  const dureeMs = Number(process.hrtime.bigint() - debut) / 1_000_000;
+  logger.info(`${req.method} ${req.originalUrl}`, {
+    statut: res.statusCode,
+    duree: `${dureeMs.toFixed(1)} ms`
+  });
+});
+
+next();
+```
+
+`process.hrtime.bigint()` donne des nanosecondes monotones. Contrairement a `Date.now()`, la valeur ne saute pas si l'horloge systeme est resynchronisee pendant la requete.
+
+`src/index.js` enregistre les deux middlewares avant les routes, avec un commentaire qui rappelle la regle d'ordre.
+
+```js
+app.use(morgan('dev'));
+app.use(journal);
+```
+
+Chaque requete produit donc deux lignes de journal, celle de morgan et celle du middleware maison avec la duree mesuree.
+
+### Piege courant
+Placer un middleware global apres le montage des routeurs. Il ne journalise plus rien pour les routes concernees, et le silence ressemble a un defaut du middleware alors que c'est une question de position.
+
+Autre piege: appeler `next()` puis continuer a ecrire dans `res`. La suite de la chaine a deja pu repondre, et Node leve alors `ERR_HTTP_HEADERS_SENT`. Un `return next()` explicite evite la moitie de ces situations.
+
+### Exercice
+Ecrire un middleware `dureeMax(seuilMs)` qui journalise en niveau `warn`, et non `info`, les requetes plus lentes que le seuil donne.
+
+Solution.
+
+```js
+export function dureeMax(seuilMs) {
+  return (req, res, next) => {
+    const debut = process.hrtime.bigint();
+
+    res.on('finish', () => {
+      const dureeMs = Number(process.hrtime.bigint() - debut) / 1_000_000;
+
+      if (dureeMs > seuilMs) {
+        logger.warn(`Requete lente: ${req.originalUrl}`, `${dureeMs.toFixed(1)} ms`);
+      }
+    });
+
+    next();
+  };
+}
+```
+
+La fonction externe ne fait rien d'autre que capturer le seuil et renvoyer le vrai middleware. Ce motif de middleware parametre revient a l'etape 11 avec `validerCorps(schema)` et a l'etape 17 avec `autoriser(...roles)`.

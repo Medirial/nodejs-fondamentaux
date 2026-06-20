@@ -488,3 +488,89 @@ router.get('/', (req, res) => {
 
 Each filter narrows the previous result instead of starting over, so the parameters combine
 naturally and adding a third one later changes nothing to the first two.
+
+
+## 07 Middlewares and request logging
+
+### The problem
+
+Some work concerns every request and belongs to no route in particular: recording what came
+in, reading the body, checking a token, measuring how long the answer took. Copying that code
+into each handler guarantees it will be forgotten in one of them, and that one is always the
+route which later misbehaves in production.
+
+### The idea
+
+A middleware is a function `(req, res, next)` registered with `app.use`. It receives the
+request before the routes, can read or enrich `req`, then calls `next()` to hand control to
+the next function in the chain. One that answers instead of calling `next()` stops the chain
+deliberately, which is how authentication rejects a request. One that neither answers nor
+calls `next()` leaves the request hanging until the client times out, with nothing logged.
+
+Registration order is execution order. That single rule explains most Express surprises.
+
+### In this project
+
+`morgan` is installed and registered first with `app.use(morgan('dev'))`, one line per
+request. `src/lib/logger.js` is a home made logger of thirty lines. It exports an object with
+`info`, `warn` and `error`, all delegating to one `ecrire` function that prefixes the message
+with an ISO timestamp and the uppercased level. A logger is only formatting plus a write.
+
+`src/middlewares/journal.js` measures the duration:
+
+```js
+const debut = process.hrtime.bigint();
+
+res.on('finish', () => {
+  const dureeMs = Number(process.hrtime.bigint() - debut) / 1_000_000;
+  logger.info(`${req.method} ${req.originalUrl}`, {
+    statut: res.statusCode,
+    duree: `${dureeMs.toFixed(1)} ms`
+  });
+});
+
+next();
+```
+
+The duration cannot be computed in the body of the middleware, since the response has not
+been sent yet. The `finish` event fires when the last byte has been handed to the operating
+system, which is the only moment `res.statusCode` is final. `process.hrtime.bigint` returns
+monotonic nanoseconds, so a clock resynchronisation during the request cannot produce a
+negative duration, unlike `Date.now()`.
+
+`src/index.js` registers both before the routes, with a comment stating that declaration
+order is execution order.
+
+### Common mistake
+
+Forgetting `next()`. The request never reaches the router, the client waits, and no stack
+trace appears, because nothing failed. Debugging usually starts by suspecting the route.
+
+Registering the logger after `app.use('/api/livres', livresRouter)` is subtler: everything
+still works, but book requests are not logged, and the gap is noticed too late.
+
+### Exercise
+
+Write a middleware that adds an `X-Response-Time` header carrying the duration in
+milliseconds, and explain why setting it inside `res.on('finish')` cannot work.
+
+Solution.
+
+```js
+export function tempsReponse(req, res, next) {
+  const debut = process.hrtime.bigint();
+
+  const finOriginale = res.end;
+  res.end = function (...args) {
+    const dureeMs = Number(process.hrtime.bigint() - debut) / 1_000_000;
+    res.setHeader('X-Response-Time', `${dureeMs.toFixed(1)}ms`);
+    return finOriginale.apply(this, args);
+  };
+
+  next();
+}
+```
+
+Headers must be written before the body starts, and `finish` fires once everything is gone,
+so `setHeader` would throw `ERR_HTTP_HEADERS_SENT`. Wrapping `res.end` is the usual
+workaround, and it shows that a timing header is harder than a timing log.
