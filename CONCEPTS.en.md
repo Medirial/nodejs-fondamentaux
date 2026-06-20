@@ -402,3 +402,89 @@ app.get('/api/livres/:id/auteur', (req, res) => {
 Express matches routes segment by segment, so `/api/livres/:id` and `/api/livres/:id/auteur`
 never overlap: they do not have the same number of segments. The duplicated 404 block is
 starting to itch, and step 9 removes it for good.
+
+
+## 06 Organizing routes with express.Router
+
+### The problem
+
+Declaring every route on the application object works for three routes. With books, authors,
+users and borrowings, the entry file becomes a thousand line list where the URL prefix
+`/api/livres` is repeated on every line. Changing the prefix means editing every line, and
+two developers working on two resources always edit the same file.
+
+### The idea
+
+`express.Router()` creates a small, mountable application. Routes declared on it use paths
+relative to wherever it is mounted, so the prefix is written once, in the mounting call. The
+router is exported like any module and the parent application attaches it with
+`app.use('/api/livres', livresRouter)`.
+
+The same step introduces `req.query`, the parsed query string. It is the natural place for
+optional filters, sorting or pagination, because those refine a collection instead of
+identifying a resource.
+
+### In this project
+
+`src/routes/livres.routes.js` creates the router, declares `GET /` and
+`GET /:id` on it, and exports it by default. The paths are bare because the prefix lives
+elsewhere.
+
+The list route supports the `disponible` query parameter:
+
+```js
+const filtre = req.query.disponible;
+
+if (filtre === 'true' || filtre === 'false') {
+  const attendu = filtre === 'true';
+  res.json(livres.filter((livre) => livre.disponible === attendu));
+  return;
+}
+
+res.json(livres);
+```
+
+Any other value, including an absent parameter, returns the whole list. `src/index.js` keeps
+the welcome route and mounts the router with `app.use('/api/livres', livresRouter)`. No URL
+changes behaviour, `GET /api/livres`, `GET /api/livres/1` and `GET /api/livres?disponible=true`
+all answer as before. That is the point: a pure reorganisation, verifiable by the fact that
+nothing observable moves.
+
+### Common mistake
+
+Repeating the prefix inside the router, writing `router.get('/api/livres/:id')` after
+mounting on `/api/livres`. The real URL becomes `/api/livres/api/livres/:id` and the
+expected one answers 404, with no error message anywhere to explain it.
+
+The other trap is comparing `req.query.disponible` to a boolean. Query values are always
+strings, so `req.query.disponible === true` is always false and the filter silently never
+applies. `'false'` is also a non empty string, therefore truthy, so `if (req.query.disponible)`
+is true even when the client asked for unavailable books.
+
+### Exercise
+
+Add a `q` query parameter filtering books whose title contains the given text, case
+insensitive, and make it combine with `disponible`.
+
+Solution.
+
+```js
+router.get('/', (req, res) => {
+  let resultat = listerLivres();
+  const { disponible, q } = req.query;
+
+  if (disponible === 'true' || disponible === 'false') {
+    resultat = resultat.filter((livre) => livre.disponible === (disponible === 'true'));
+  }
+
+  if (typeof q === 'string' && q.trim() !== '') {
+    const terme = q.toLowerCase();
+    resultat = resultat.filter((livre) => livre.titre.toLowerCase().includes(terme));
+  }
+
+  res.json(resultat);
+});
+```
+
+Each filter narrows the previous result instead of starting over, so the parameters combine
+naturally and adding a third one later changes nothing to the first two.

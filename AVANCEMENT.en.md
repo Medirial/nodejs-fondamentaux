@@ -8,7 +8,7 @@ exercise completed.
 - [x] step-03-systeme-de-fichiers-avec-fs-promises : reads and writes data/livres.json with fs/promises, handles ENOENT and adds the export:catalogue script
 - [x] step-04-serveur-http-natif : serves the catalogue over node:http with manual routing, status codes and hand written JSON
 - [x] step-05-premiers-pas-avec-express : rewrites the same API with Express 4, app.get, req.params and res.json
-- [ ] step-06-routing-avec-express-router : moves the book routes into an express.Router mounted on /api/livres and filters on req.query.disponible
+- [x] step-06-routing-avec-express-router : moves the book routes into an express.Router mounted on /api/livres and filters on req.query.disponible
 - [ ] step-07-middlewares-et-journalisation : adds morgan plus a home made logger and a timing middleware built on res.on('finish')
 - [ ] step-08-parsing-du-body-json : enables express.json() and adds POST, PUT and DELETE with 201 and 204 responses
 - [ ] step-09-gestion-centralisee-des-erreurs : introduces HttpError, asyncHandler, a 404 catch all and a single error middleware

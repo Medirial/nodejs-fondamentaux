@@ -7,7 +7,7 @@ Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee qu
 - [x] step-03-systeme-de-fichiers-avec-fs-promises : lecture et ecriture de JSON avec fs/promises, chemins absolus, gestion du code ENOENT
 - [x] step-04-serveur-http-natif : serveur createServer, routage manuel sur req.method et req.url, codes de statut et en-tetes ecrits a la main
 - [x] step-05-premiers-pas-avec-express : reecriture avec Express 4, app.get, res.json, req.params et app.listen
-- [ ] step-06-routing-avec-express-router : extraction des routes des livres dans un routeur monte sous un prefixe, filtre par req.query
+- [x] step-06-routing-avec-express-router : extraction des routes des livres dans un routeur monte sous un prefixe, filtre par req.query
 - [ ] step-07-middlewares-et-journalisation : chaine de middlewares, morgan, logger maison et mesure de la duree des requetes
 - [ ] step-08-parsing-du-body-json : express.json, creation, modification et suppression de livres, codes 201 et 204
 - [ ] step-09-gestion-centralisee-des-erreurs : classe HttpError, asyncHandler, middleware 404 et middleware d'erreur a quatre arguments

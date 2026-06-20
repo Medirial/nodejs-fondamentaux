@@ -309,3 +309,72 @@ app.get('/api/livres/:id/resume', (req, res) => {
 ```
 
 Aucun conflit avec `GET /api/livres/:id`: Express compare d'abord le nombre de segments du chemin. La duplication du bloc 404, en revanche, saute aux yeux et annonce le besoin des etapes 09 et 10.
+
+
+## 06 Organiser le routage avec express.Router
+
+### Le probleme
+Toutes les routes sont declarees dans `src/index.js`. Avec une seule ressource cela reste lisible, mais l'API en aura quatre a la fin du parcours: livres, auteurs, authentification, emprunts.
+
+Un fichier unique de plusieurs centaines de lignes pose deux problemes concrets. Le prefixe `/api/livres` est repete sur chaque ligne, donc modifiable a un seul endroit sur le papier mais a dix endroits dans les faits. Et deux personnes qui ajoutent chacune une route touchent le meme fichier, donc entrent en conflit a chaque fusion.
+
+### Le principe
+`express.Router()` cree un routeur, c'est a dire une mini application qui accepte les memes methodes que `app` mais ne s'attache a aucun serveur. On y declare des chemins relatifs, puis on branche le routeur sous un prefixe avec `app.use(prefixe, routeur)`.
+
+Le prefixe n'est donc plus ecrit dans les routes: il est decide au moment du montage. Faire passer l'API de `/api/livres` a `/api/v2/livres` devient un changement d'une ligne.
+
+Un routeur s'exporte comme n'importe quelle valeur, le plus souvent en export par defaut puisque le module n'a qu'une raison d'exister.
+
+`req.query` donne acces aux parametres de la chaine de requete, ceux qui suivent le point d'interrogation. Ils servent a filtrer, trier ou paginer, c'est a dire a modifier la vue d'une collection sans changer la ressource visee.
+
+### Dans le projet
+`src/routes/livres.routes.js` cree le routeur, y declare `GET /` et `GET /:id` en chemins relatifs, et l'exporte par defaut. Le fichier ne mentionne nulle part le prefixe `/api/livres`.
+
+`src/index.js` conserve la route de bienvenue et monte le routeur.
+
+```js
+app.use('/api/livres', livresRouter);
+```
+
+Le routeur gagne au passage le filtre par disponibilite sur la liste.
+
+```js
+if (filtre === 'true' || filtre === 'false') {
+  const attendu = filtre === 'true';
+  res.json(livres.filter((livre) => livre.disponible === attendu));
+  return;
+}
+```
+
+La comparaison porte sur les chaines de caracteres, jamais sur des booleens: la chaine de requete ne transporte que du texte. Un parametre absent ou d'une autre valeur renvoie la liste complete, ce qui evite d'inventer une erreur pour une requete anodine.
+
+Le comportement des URL existantes ne change pas, filtre compris.
+
+### Piege courant
+Ecrire les chemins absolus dans le routeur puis le monter sous un prefixe. Un `router.get('/api/livres/:id', ...)` monte sous `/api/livres` repond en realite sur `/api/livres/api/livres/:id`, et le 404 obtenu semble incomprehensible tant qu'on n'a pas vu que les deux chemins se concatenent.
+
+Second piege: tester la seule presence du parametre au lieu de comparer sa valeur. La chaine `'false'` est vraie en JavaScript, donc un filtre ecrit trop vite renverrait les livres disponibles quand le client demande les livres empruntes.
+
+### Exercice
+Ajouter au routeur un parametre de requete `annee` qui filtre les livres par annee de parution, combinable avec `disponible`.
+
+Solution.
+
+```js
+router.get('/', (req, res) => {
+  let resultat = listerLivres();
+  const { disponible, annee } = req.query;
+
+  if (disponible === 'true' || disponible === 'false') {
+    resultat = resultat.filter((livre) => livre.disponible === (disponible === 'true'));
+  }
+
+  if (annee !== undefined) {
+    resultat = resultat.filter((livre) => livre.annee === Number(annee));
+  }
+
+  res.json(resultat);
+});
+```
+
+Les filtres s'appliquent l'un apres l'autre sur un resultat intermediaire, ce qui les rend independants. La conversion par `Number` reste obligatoire pour la meme raison qu'a l'etape 05. Une annee non numerique donnera une liste vide plutot qu'une erreur, faute de validation: ce manque sera comble a l'etape 11.
