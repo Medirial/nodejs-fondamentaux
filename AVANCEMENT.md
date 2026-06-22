@@ -11,7 +11,7 @@ Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee qu
 - [x] step-07-middlewares-et-journalisation : chaine de middlewares, morgan, logger maison et mesure de la duree des requetes
 - [x] step-08-parsing-du-body-json : express.json, creation, modification et suppression de livres, codes 201 et 204
 - [x] step-09-gestion-centralisee-des-erreurs : classe HttpError, asyncHandler, middleware 404 et middleware d'erreur a quatre arguments
-- [ ] step-10-architecture-en-couches : separation routes, controleurs et services, et extraction du demarrage dans src/server.js
+- [x] step-10-architecture-en-couches : separation routes, controleurs et services, et extraction du demarrage dans src/server.js
 - [ ] step-11-validation-des-entrees : schemas de validation, middleware validerCorps et reponse 400 detaillee
 - [ ] step-12-persistance-dans-un-fichier-json : couche repository sur data/livres.json et propagation de async dans les couches
 - [ ] step-13-variables-d-environnement : dotenv, .env.example et module de configuration valide au demarrage

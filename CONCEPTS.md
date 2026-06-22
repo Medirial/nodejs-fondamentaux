@@ -612,3 +612,78 @@ export function gestionErreurs(err, req, res, next) {
 ```
 
 L'en-tete doit etre pose avant `res.status().json()`, qui envoie les en-tetes en meme temps que le corps. Toute tentative de modification apres coup est ignoree ou leve une erreur.
+
+
+## 10 Architecture en couches et separation app / server
+
+### Le probleme
+Les fichiers de routes contiennent tout: la lecture de la requete, la regle metier, l'acces aux donnees et la mise en forme de la reponse. Tant que la logique tient en trois lignes, cela passe. Des qu'une regle se complique, le fichier devient illisible et la regle devient impossible a reutiliser ailleurs que dans une requete HTTP.
+
+Second probleme, moins visible: `src/index.js` construit l'application et ouvre le port dans le meme fichier. Impossible d'importer l'application pour la tester sans qu'elle reserve immediatement le port 3000, et donc impossible de lancer deux suites de tests en parallele.
+
+### Le principe
+La separation en couches attribue une responsabilite unique a chaque fichier. Le routeur associe un chemin et un verbe a une fonction. Le controleur traduit entre le monde HTTP et le monde metier: il lit `req`, appelle le service, transforme le resultat en reponse. Le service porte les regles metier et ne connait ni `req` ni `res`. Le repository, introduit a l'etape 12, sera seul a parler au stockage.
+
+Le benefice se mesure au moment du changement: passer du tableau en memoire a SQLite ne doit toucher qu'une couche.
+
+La separation `app` / `server` applique la meme idee au demarrage. `src/app.js` construit l'application et l'exporte, sans jamais appeler `listen`. `src/server.js` importe l'application et ouvre le port. Une application qui ne reserve pas de port peut etre importee par un test, montee deux fois dans un processus ou branchee derriere un autre serveur.
+
+### Dans le projet
+`src/app.js` reprend l'assemblage complet dans l'ordre etabli: `morgan`, `journal`, `express.json()`, la route de bienvenue, le montage de `/api/livres`, puis `routeInconnue` et `gestionErreurs`. Le fichier se termine par `export default app` et ne contient aucun `app.listen`.
+
+`src/server.js` tient en quatre lignes et devient le seul point du projet qui touche au reseau. `src/index.js` est supprime et le script npm `start` pointe vers `node src/server.js`.
+
+`src/services/livres.service.js` est desormais le seul module a importer `src/lib/catalogue.js`. Il expose `lister`, `obtenirParId`, `creer`, `modifier` et `supprimer`, et c'est lui qui leve les erreurs metier.
+
+```js
+import { nonTrouve } from '../lib/erreurs.js';
+
+export function obtenirParId(id) {
+  const livre = trouverLivreParId(id);
+
+  if (!livre) {
+    throw nonTrouve('Livre introuvable');
+  }
+
+  return livre;
+}
+```
+
+Le 404 est une decision metier, pas une decision de transport: le controleur n'a plus aucun test a ecrire.
+
+Le service leve le raccourci `nonTrouve` introduit a l'etape 09 plutot que `new HttpError(404, ...)`: le code 404 n'est ecrit qu'a un seul endroit, celui qui detecte le probleme se contente de nommer le cas, et `modifier` comme `supprimer` reutilisent la meme fabrique.
+
+`src/controllers/livres.controller.js` ne fait plus que traduire.
+
+```js
+export function obtenir(req, res) {
+  const livre = livresService.obtenirParId(Number(req.params.id));
+  res.status(200).json(livre);
+}
+```
+
+`src/routes/livres.routes.js` se reduit a une table d'association, chaque entree enveloppee par `asyncHandler`. Le fichier se lit comme une table des matieres de l'API et ne changera presque plus.
+
+### Piege courant
+Laisser fuiter `req` ou `res` dans le service, par exemple en lui passant l'objet requete entier pour recuperer deux champs. Le service devient alors impossible a appeler depuis un script en ligne de commande ou un test unitaire, et la couche ne sert plus a rien.
+
+Piege symetrique: mettre une regle metier dans le controleur parce qu'elle tient en un `if`. Elle y restera, puis une deuxieme la rejoindra, et la separation se sera dissoute sans que personne ne l'ait decidee.
+
+### Exercice
+Ajouter une regle metier interdisant la suppression d'un livre marque comme non disponible, avec un statut 409.
+
+Solution.
+
+```js
+export function supprimer(id) {
+  const livre = obtenirParId(id);
+
+  if (!livre.disponible) {
+    throw new HttpError(409, 'Un livre emprunte ne peut pas etre supprime');
+  }
+
+  supprimerLivre(id);
+}
+```
+
+Tout se joue dans le service, et ni le controleur ni le routeur ne changent d'une ligne. La reutilisation de `obtenirParId` donne au passage le 404 sans le reecrire. C'est exactement le decoupage que l'etape 17 exploitera pour le cycle d'emprunt.
