@@ -6,7 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "export:catalogue": "node scripts/exporter-catalogue.js"
+    "seed:json": "node scripts/seed-json.js"
   },
   "license": "MIT",
   "dependencies": {

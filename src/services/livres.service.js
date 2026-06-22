@@ -1,19 +1,12 @@
-import {
-  ajouterLivre,
-  listerLivres,
-  modifierLivre,
-  supprimerLivre,
-  trouverLivreParId
-} from '../lib/catalogue.js';
 import { nonTrouve } from '../lib/erreurs.js';
+import * as livresRepository from '../repositories/livres.repository.js';
 
-// Seule couche autorisee a parler au catalogue. Le jour ou le tableau en memoire sera
-// remplace par un fichier puis par SQLite, c'est le seul fichier metier a rouvrir.
-// Le service ne connait ni req ni res : on pourrait l'appeler depuis un script en ligne
-// de commande ou un test unitaire sans monter le moindre serveur HTTP.
+// Le service ne sait plus ou vivent les donnees, il parle a un repository. Toutes ses
+// fonctions deviennent async : des qu'une couche basse attend le disque, l'attente remonte
+// jusqu'au controleur. C'est ce qu'on appelle la contamination du async, elle est normale.
 
-export function lister({ disponible } = {}) {
-  const livres = listerLivres();
+export async function lister({ disponible } = {}) {
+  const livres = await livresRepository.lireTous();
 
   if (disponible === 'true' || disponible === 'false') {
     const attendu = disponible === 'true';
@@ -23,11 +16,8 @@ export function lister({ disponible } = {}) {
   return livres;
 }
 
-// Le 404 est une decision metier ("ce livre n'existe pas"), pas une decision de transport.
-// C'est donc ici qu'il est leve, avec le raccourci nonTrouve plutot qu'un HttpError ecrit
-// a la main, et le controleur n'a plus aucun if a ecrire.
-export function obtenirParId(id) {
-  const livre = trouverLivreParId(id);
+export async function obtenirParId(id) {
+  const livre = await livresRepository.trouverParId(id);
 
   if (!livre) {
     throw nonTrouve('Livre introuvable');
@@ -36,12 +26,12 @@ export function obtenirParId(id) {
   return livre;
 }
 
-export function creer(donnees) {
-  return ajouterLivre(donnees);
+export async function creer(donnees) {
+  return livresRepository.inserer(donnees);
 }
 
-export function modifier(id, champs) {
-  const livre = modifierLivre(id, champs);
+export async function modifier(id, champs) {
+  const livre = await livresRepository.mettreAJour(id, champs);
 
   if (!livre) {
     throw nonTrouve('Livre introuvable');
@@ -50,8 +40,10 @@ export function modifier(id, champs) {
   return livre;
 }
 
-export function supprimer(id) {
-  if (!supprimerLivre(id)) {
+export async function supprimer(id) {
+  const supprime = await livresRepository.supprimer(id);
+
+  if (!supprime) {
     throw nonTrouve('Livre introuvable');
   }
 }

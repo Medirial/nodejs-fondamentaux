@@ -900,3 +900,78 @@ This is already what the delivered schema does, and the answer is `annee doit va
 2026`. The value is computed once at module load, which a comment in the file points out: a
 process running from 31 December to 1 January would wrongly reject a book published in the new
 year, until it is restarted.
+
+
+## 12 Persisting data to a JSON file
+
+### The problem
+
+Everything created through the API so far vanishes on restart, because the catalogue is an
+array in memory. Persisting it means introducing a storage medium, and the naive way is to
+call `readFile` and `writeFile` directly from the service. The service would then know about
+paths, encodings and JSON parsing, and swapping the storage for a database later would mean
+rewriting the business rules along with it.
+
+### The idea
+
+A repository is the layer whose only job is to store and retrieve. It exposes intentions
+(`lireTous`, `trouverParId`, `inserer`, `mettreAJour`, `supprimer`) and hides the medium
+completely. The service calls those functions and never learns whether the data sits in a
+file, a database or over the network.
+
+The visible consequence is that `async` propagates. As soon as the bottom layer waits on the
+disk, waiting climbs up through the service to the controller. That contamination is normal
+and is not a design flaw.
+
+### In this project
+
+`src/repositories/livres.repository.js` uses `lireJson` and `ecrireJson` from
+`src/lib/fichiers.js` on `data/livres.json`. `inserer` computes the next id from the maximum
+present in the file:
+
+```js
+const idMax = livres.reduce((max, courant) => Math.max(max, courant.id), 0);
+```
+
+An in memory counter would restart at zero after a reboot and overwrite existing
+identifiers. `mettreAJour` rebuilds the object as `{ ...livres[position], ...champs, id }`,
+with `id` placed last so a client cannot renumber a resource through its request body.
+
+`src/services/livres.service.js` now awaits the repository and every function becomes async.
+`src/controllers/livres.controller.js` awaits the services, and the routers do not change at
+all, because `asyncHandler` was already in place since step 9.
+
+`src/lib/catalogue.js` and `scripts/exporter-catalogue.js` are deleted. `scripts/seed-json.js` replaces them, writing three starting
+books, wired as the `seed:json` npm script. A comment at the top of the repository lists the
+limits that justify moving to a database: the whole file is reread and rewritten on every
+call, there is no query language, two concurrent requests can read the same version and one
+will overwrite the other, and there are no relations, constraints or indexes.
+
+### Common mistake
+
+Forgetting one `await` in the controller. `res.json` then receives a pending promise, which
+serialises to `{}`, so the client gets a 200 with an empty object and no error anywhere. This
+is why the controller file carries a comment about it.
+
+The second mistake is keeping the data in a module level variable as a cache. Two processes,
+or one process restarted, then disagree with the file, and the bug is intermittent.
+
+### Exercise
+
+Add `compterParDisponibilite()` to the repository, returning `{ disponibles, empruntes }`,
+and explain why it belongs there rather than in the service.
+
+Solution.
+
+```js
+export async function compterParDisponibilite() {
+  const livres = await lireTous();
+  const disponibles = livres.filter((livre) => livre.disponible).length;
+
+  return { disponibles, empruntes: livres.length - disponibles };
+}
+```
+
+Counting is a read, and reads belong to the storage layer, which is the only one able to
+optimise them. With a JSON file the whole array is loaded anyway, but at step 15 the same
+function becomes a single `SELECT COUNT(*) ... GROUP BY`, and the service does not change.

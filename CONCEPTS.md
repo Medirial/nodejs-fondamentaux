@@ -762,3 +762,64 @@ if (regle.valeurs && !regle.valeurs.includes(valeur)) {
 ```
 
 Cette verification se place dans `verifierContraintes`, a cote de `min`, `max` et `motif`. Le schema devient alors declaratif, par exemple `genre: { type: 'chaine', requis: false, valeurs: ['roman', 'essai', 'poesie'] }`, et le message d'erreur enumere les valeurs acceptees, ce qui evite au client de deviner.
+
+
+## 12 Persistance des donnees dans un fichier JSON
+
+### Le probleme
+Tout ce que l'API enregistre disparait a l'arret du serveur. Un livre cree par un `POST` vit dans un tableau JavaScript, et ce tableau meurt avec le processus.
+
+Le fichier JSON de l'etape 03 existe deja, mais il n'est qu'une copie exportee: la source de reference reste la memoire. Il faut inverser ce rapport, et le faire sans reecrire les controleurs ni les routes.
+
+### Le principe
+Le repository est la couche qui parle au stockage, et la seule. Il expose des operations en vocabulaire metier (lire tous, trouver par identifiant, inserer, mettre a jour, supprimer) et cache entierement la technique employee derriere.
+
+Cette frontiere rend le stockage remplacable. Le service ne sait plus ou vivent les donnees; il sait seulement a qui les demander.
+
+Toute operation de fichier etant asynchrone, le repository renvoie des promesses. La consequence remonte mecaniquement: le service devient `async`, puis le controleur, qui doit attendre le service. On parle parfois de contamination de `async`, et elle est normale.
+
+Un fichier JSON impose enfin un cycle rigide: pour ajouter une ligne, il faut relire le document entier, le modifier en memoire et le reecrire en entier.
+
+### Dans le projet
+`src/repositories/livres.repository.js` s'appuie sur `lireJson` et `ecrireJson` de `src/lib/fichiers.js`, et expose `lireTous`, `trouverParId`, `inserer`, `mettreAJour` et `supprimer`.
+
+L'identifiant se calcule a partir du contenu du fichier, et non d'un compteur en memoire.
+
+```js
+const idMax = livres.reduce((max, courant) => Math.max(max, courant.id), 0);
+```
+
+Un compteur repartirait de zero au redemarrage et ecraserait des identifiants existants.
+
+La mise a jour repose l'identifiant apres l'etalement des champs recus.
+
+```js
+const livreMisAJour = { ...livres[position], ...champs, id };
+```
+
+Meme si le client envoie un `id` dans son corps, il ne peut pas renumeroter la ressource au passage.
+
+`src/services/livres.service.js` passe entierement en `async` et appelle le repository avec `await`. `src/controllers/livres.controller.js` attend les services. Les routeurs ne changent pas d'une ligne, puisque `asyncHandler` etait deja en place depuis l'etape 09.
+
+`src/lib/catalogue.js` est supprime, et `scripts/exporter-catalogue.js` devient `scripts/seed-json.js`, appele par `npm run seed:json`. Les donnees de demonstration quittent ainsi le code de production pour un script dedie.
+
+Le repository porte enfin en tete un commentaire qui enumere ses limites: relecture complete a chaque appel, aucun langage de requete, aucune gestion de la concurrence, aucune relation entre entites. Ce sont les motifs du passage a SQLite.
+
+### Piege courant
+Oublier un `await` dans le controleur. `res.json(promesse)` serialise un objet vide, le client recoit `{}` avec un statut 200, et rien dans les journaux ne signale l'anomalie.
+
+Second piege, propre au fichier: deux requetes simultanees lisent la meme version du document, la modifient chacune de leur cote, et la seconde ecriture ecrase la premiere. Le livre cree disparait sans aucune erreur. Aucun verrou n'existe ici, c'est une limite assumee du stockage fichier.
+
+### Exercice
+Ajouter au repository une fonction `compter()` qui renvoie le nombre de livres enregistres, et l'exposer par une route `GET /api/livres/statistiques`.
+
+Solution.
+
+```js
+export async function compter() {
+  const livres = await lireTous();
+  return livres.length;
+}
+```
+
+Cote service et controleur, la fonction se traverse sans surprise, mais la route doit etre declaree avant `GET /:id` dans le routeur, sinon `statistiques` serait pris pour un identifiant. On note aussi que compter oblige a charger tout le fichier en memoire: en SQL, la meme information tiendra dans un `SELECT COUNT(*)` qui ne rapatrie qu'une ligne.
