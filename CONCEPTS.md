@@ -533,3 +533,82 @@ router.patch('/:id/disponibilite', (req, res) => {
 ```
 
 `PATCH` convient mieux que `PUT` ici, puisqu'on modifie un seul champ au lieu de remplacer la ressource. Cette route n'a pas besoin de corps du tout: l'action est entierement decrite par le chemin, ce qui la rend impossible a mal remplir. Le troisieme bloc 404 identique aux deux autres, en revanche, confirme qu'il est temps de centraliser la gestion des erreurs.
+
+
+## 09 Gestion centralisee des erreurs
+
+### Le probleme
+Le meme bloc de reponse 404 est recopie dans cinq routes. Le format de l'erreur depend donc de la discipline de celui qui ecrit la route, et un client qui veut traiter les erreurs doit connaitre autant de formes qu'il y a de gestionnaires.
+
+Pire, Express 4 ne sait pas attraper le rejet d'une fonction `async`. Un `throw` dans un gestionnaire asynchrone ne produit pas une reponse 500 mais une requete suspendue, sans message dans les journaux.
+
+Enfin, une erreur interne ne doit pas partir telle quelle au client: son message peut contenir un chemin de fichier, une requete SQL ou un nom de table.
+
+### Le principe
+Une classe d'erreur applicative transporte le statut HTTP a cote du message. Le code qui detecte le probleme decrit ce qui ne va pas; le code qui repond decide de la forme.
+
+Express reconnait un middleware d'erreur au nombre de ses parametres: quatre, `(err, req, res, next)`, meme si le dernier n'est pas utilise. Enregistre en dernier, il recoit tout ce qui a ete passe a `next(err)` ou leve dans un gestionnaire synchrone.
+
+Un middleware place apres tous les routeurs mais avant le gestionnaire d'erreur attrape les requetes qu'aucune route n'a reconnues, et les transforme en erreur 404 du meme format que les autres.
+
+Pour les gestionnaires asynchrones, une petite enveloppe suffit a rebrancher la promesse sur `next`.
+
+### Dans le projet
+`src/lib/erreurs.js` definit la classe et deux fabriques.
+
+```js
+export class HttpError extends Error {
+  constructor(statut, message, details = null) {
+    super(message);
+    this.name = 'HttpError';
+    this.statut = statut;
+    this.details = details;
+  }
+}
+```
+
+`nonTrouve(message)` et `requeteInvalide(message, details)` evitent d'ecrire les codes en dur un peu partout. Ils sont definis ici mais pas encore appeles: les routes de cette etape construisent toujours leurs erreurs avec `new HttpError(404, ...)`, et ce sont les services qui commenceront a utiliser les raccourcis a l'etape 10.
+
+`src/lib/async-handler.js` tient en une ligne utile.
+
+```js
+export function asyncHandler(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+```
+
+`src/middlewares/erreurs.js` expose `routeInconnue`, qui appelle `next(new HttpError(404, 'Route introuvable'))`, et `gestionErreurs`, qui journalise avec `logger.error`, deduit le statut, puis repond.
+
+```js
+const message = statut === 500 ? 'Erreur interne du serveur' : err.message;
+res.status(statut).json({ erreur: { statut, message, details } });
+```
+
+Le message reel d'une 500 reste dans les journaux du serveur, le client recoit un texte neutre.
+
+`src/routes/livres.routes.js` remplace ses reponses 404 ecrites a la main par `throw new HttpError(404, 'Livre introuvable')` et enveloppe chaque gestionnaire dans `asyncHandler`. Les gestionnaires sont encore synchrones, mais l'enveloppe est deja en place pour l'etape 12.
+
+`src/index.js` enregistre `routeInconnue` puis `gestionErreurs` apres tous les routeurs. `GET /api/livres/999` et `GET /route-inexistante` renvoient desormais la meme enveloppe d'erreur.
+
+### Piege courant
+Declarer le middleware d'erreur avec trois parametres. Express le prend alors pour un middleware ordinaire, ne lui transmet jamais les erreurs, et le comportement par defaut reprend la main: une page HTML avec la trace complete.
+
+Autre piege: enregistrer `routeInconnue` avant les routeurs. Toutes les requetes tomberaient en 404 avant meme d'atteindre les routes, y compris les plus valides.
+
+### Exercice
+Faire en sorte que le middleware d'erreur ajoute un en-tete `X-Request-Error` contenant le nom de la classe d'erreur, sans changer le corps de la reponse.
+
+Solution.
+
+```js
+export function gestionErreurs(err, req, res, next) {
+  const statut = err.statut || 500;
+
+  res.set('X-Request-Error', err.name || 'Error');
+  res.status(statut).json({
+    erreur: { statut, message: statut === 500 ? 'Erreur interne du serveur' : err.message, details: err.details || null }
+  });
+}
+```
+
+L'en-tete doit etre pose avant `res.status().json()`, qui envoie les en-tetes en meme temps que le corps. Toute tentative de modification apres coup est ignoree ou leve une erreur.

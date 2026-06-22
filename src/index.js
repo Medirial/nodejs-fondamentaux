@@ -1,6 +1,7 @@
 import express from 'express';
 import morgan from 'morgan';
 
+import { gestionErreurs, routeInconnue } from './middlewares/erreurs.js';
 import { journal } from './middlewares/journal.js';
 import livresRouter from './routes/livres.routes.js';
 
@@ -24,6 +25,11 @@ app.get('/', (req, res) => {
 });
 
 app.use('/api/livres', livresRouter);
+
+// Ces deux lignes doivent rester les dernieres du fichier. routeInconnue placee avant
+// app.use('/api/livres') intercepterait toutes les requetes avant meme le routeur.
+app.use(routeInconnue);
+app.use(gestionErreurs);
 
 app.listen(PORT, () => {
   console.log(`Serveur a l'ecoute sur http://localhost:${PORT}`);
