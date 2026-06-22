@@ -687,3 +687,78 @@ export function supprimer(id) {
 ```
 
 Tout se joue dans le service, et ni le controleur ni le routeur ne changent d'une ligne. La reutilisation de `obtenirParId` donne au passage le 404 sans le reecrire. C'est exactement le decoupage que l'etape 17 exploitera pour le cycle d'emprunt.
+
+
+## 11 Validation des entrees
+
+### Le probleme
+Depuis l'etape 08, `req.body` part directement dans le catalogue sans aucun controle. Un client peut creer un livre sans titre, avec une annee valant la chaine `'mille'`, ou avec quinze champs inventes. Rien ne l'en empeche, et l'erreur ne se manifestera que plus tard, sur une lecture ou un affichage.
+
+Repondre a ce probleme par des `if` dans chaque controleur reintroduit la duplication que l'etape 10 vient d'eliminer. Et repondre au client une seule erreur a la fois l'oblige a corriger son formulaire champ par champ, aller-retour apres aller-retour.
+
+### Le principe
+Un schema decrit les regles attendues sous forme de donnees, et non de code: pour chaque champ, un type, un caractere requis ou optionnel, des bornes, eventuellement un motif. Une fonction generique parcourt cette description et accumule les messages d'erreur.
+
+Le controle se place en middleware, avant le controleur. Si le corps est invalide, la chaine s'arrete la: le controleur n'est jamais execute et peut donc faire confiance a `req.body`.
+
+Le bon statut est 400, et la reponse doit transporter la liste complete des erreurs. C'est le role du champ `details` de `HttpError`, ajoute a l'etape 09 sans usage immediat.
+
+Ecrire ce validateur soi meme une fois montre qu'il n'y a aucune magie derriere `zod` ou `joi`, que l'on prendrait dans un vrai projet.
+
+### Dans le projet
+`src/lib/validation.js` expose `valider(schema, donnees)`, qui renvoie un tableau de messages, vide si tout est correct. Le fichier separe la verification de type de celle des contraintes, et s'arrete au premier probleme sur un champ donne.
+
+```js
+const erreurType = verifierType(nom, valeur, regle.type);
+if (erreurType) {
+  erreurs.push(erreurType);
+  continue;
+}
+```
+
+Tester la longueur d'un nombre ou la borne d'une chaine n'aurait aucun sens, et empilerait des messages absurdes.
+
+`src/schemas/livre.schema.js` decrit deux schemas. `creationLivre` exige un titre de 1 a 200 caracteres, un auteur, une annee entiere entre 1450 et l'annee courante, et accepte un booleen `disponible` optionnel. `miseAJourLivre` reprend les memes regles avec tous les champs optionnels; la regle du champ minimum est assuree par `valider`, qui refuse un corps sans aucun champ connu.
+
+`src/middlewares/validation.js` fabrique le middleware a partir du schema.
+
+```js
+export function validerCorps(schema) {
+  return (req, res, next) => {
+    const erreurs = valider(schema, req.body);
+
+    if (erreurs.length > 0) {
+      next(new HttpError(400, 'Donnees invalides', erreurs));
+      return;
+    }
+
+    next();
+  };
+}
+```
+
+Le routeur branche enfin les schemas au bon endroit, sans `asyncHandler` puisque ce middleware est synchrone.
+
+```js
+router.post('/', validerCorps(creationLivre), asyncHandler(livresController.creer));
+```
+
+Un `POST` sans titre renvoie 400 avec la liste des messages dans `details`, un `POST` valide renvoie toujours 201.
+
+### Piege courant
+Valider dans le controleur plutot qu'en middleware. La validation devient alors une preoccupation de plus dans une fonction qui n'a plus qu'une responsabilite, et elle sera oubliee le jour ou une seconde route acceptera le meme corps.
+
+Autre piege: laisser passer les champs inconnus. Le schema decrit ce qui est accepte, pas ce qui est interdit, et un champ `role` ou `id` glisse dans le corps peut atteindre la couche de donnees. L'etape 16 traite ce point en extrayant explicitement les champs attendus.
+
+### Exercice
+Ajouter au validateur la prise en charge d'une contrainte `valeurs`, qui limite un champ a une liste fermee, et l'utiliser pour un champ `genre`.
+
+Solution.
+
+```js
+if (regle.valeurs && !regle.valeurs.includes(valeur)) {
+  erreurs.push(`${nom} doit valoir l'une des valeurs : ${regle.valeurs.join(', ')}`);
+}
+```
+
+Cette verification se place dans `verifierContraintes`, a cote de `min`, `max` et `motif`. Le schema devient alors declaratif, par exemple `genre: { type: 'chaine', requis: false, valeurs: ['roman', 'essai', 'poesie'] }`, et le message d'erreur enumere les valeurs acceptees, ce qui evite au client de deviner.

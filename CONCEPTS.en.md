@@ -819,3 +819,84 @@ router.get('/statistiques', asyncHandler(livresController.compter));
 The counting rule lives in the service, the response shape in the controller, the URL in the
 router. `/statistiques` must be declared before `/:id`, otherwise Express matches the
 parameterised route first and the service receives `NaN`.
+
+
+## 11 Input validation
+
+### The problem
+
+Since step 8, `POST /api/livres` accepts anything. A book with no title, a year of `"mille
+neuf cent"`, an extra `id` field overwriting the real one: all of it enters the catalogue. An
+API is a public surface, and every field arriving from a client is untrusted input until
+something has checked it. Writing those checks inside each controller works once and rots
+quickly, because the rules are then invisible from the outside.
+
+### The idea
+
+Describe the expected shape as data, not as code. A schema is an object mapping each field to
+its constraints, which makes it readable at a glance and reusable by tests and documentation.
+A generic function walks the schema and returns the list of problems, and a middleware factory
+turns any schema into a middleware that rejects invalid bodies before the controller runs.
+
+Returning every error at once matters. Answering only the first one forces the user to fix
+their form field by field, one round trip at a time.
+
+### In this project
+
+`src/lib/validation.js` exports `valider(schema, donnees)`. For each field it checks presence
+(`requis`), then type (`chaine`, `entier`, `booleen`), then constraints. `min` and `max` mean
+length for a string and value for a number, which is why the code computes
+`typeof valeur === 'string' ? valeur.length : valeur`. Validation stops at the field level as
+soon as the type is wrong, since testing the length of a number would only pile up absurd
+messages. An empty body produces `'Aucun champ exploitable dans le corps de la requete'`,
+which is the guarantee that a `PUT` carries at least one field.
+
+`src/schemas/livre.schema.js` exports `creationLivre` (required title of 1 to 200 characters,
+required author, integer year between 1450 and the current year, optional boolean
+availability) and `miseAJourLivre`, the same rules with nothing required.
+
+`src/middlewares/validation.js` exports `validerCorps(schema)`, a function returning the
+middleware:
+
+```js
+if (erreurs.length > 0) {
+  next(new HttpError(400, 'Donnees invalides', erreurs));
+  return;
+}
+next();
+```
+
+The array travels in `details`, which `gestionErreurs` already copies into the response.
+`src/routes/livres.routes.js` wires `validerCorps(creationLivre)` on `POST /` and
+`validerCorps(miseAJourLivre)` on `PUT /:id`, before the controller and without
+`asyncHandler`, since the middleware is synchronous.
+
+### Common mistake
+
+Calling `validerCorps` without its schema, writing `router.post('/', validerCorps, ...)`.
+Express then registers the factory itself as the middleware, so it is called with
+`(req, res, next)` as its `schema` argument, and it returns a function that Express ignores.
+Nothing is validated and nothing fails visibly.
+
+The other mistake is validating after the controller, or trusting `req.body` in a route
+without validation. `PATCH` routes are the usual victims.
+
+### Exercise
+
+Extend the schema so that `annee` may not be in the future, and check the message returned
+for `annee: 3000`.
+
+Solution.
+
+```js
+const anneeCourante = new Date().getFullYear();
+
+export const creationLivre = {
+  annee: { type: 'entier', requis: true, min: 1450, max: anneeCourante }
+};
+```
+
+This is already what the delivered schema does, and the answer is `annee doit valoir au plus
+2026`. The value is computed once at module load, which a comment in the file points out: a
+process running from 31 December to 1 January would wrongly reject a book published in the new
+year, until it is restarted.
