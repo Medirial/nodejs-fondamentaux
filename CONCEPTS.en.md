@@ -649,3 +649,87 @@ router.patch('/:id/disponibilite', (req, res) => {
 The book is read before being modified because the new value depends on the old one. This
 route needs no body at all, so it works whether or not the client sends `Content-Type`, which
 is a good way to check that `express.json()` really is optional for empty payloads.
+
+
+## 09 Centralized error handling
+
+### The problem
+
+By step 8 the same block appears five times: check, then `res.status(404).json({ erreur:
+'Livre introuvable' })`. The error format is decided in five places, so it will drift. Worse,
+nothing handles the unexpected. An exception thrown inside an async handler in Express 4 is
+not caught by the framework: the promise rejects, nobody listens, and the request hangs
+forever instead of answering 500.
+
+### The idea
+
+Three pieces solve this. An application error class carrying the HTTP status, so the code
+that detects a problem describes it without deciding how it is rendered. A wrapper that
+reconnects a rejected promise to `next`, since `next(err)` is the only way to reach the error
+middleware. And an error middleware, recognised by Express because it takes four parameters,
+registered last, which turns any error into a response of one single shape.
+
+### In this project
+
+`src/lib/erreurs.js` defines `class HttpError extends Error` with
+`constructor(statut, message, details = null)`, plus the shortcuts `nonTrouve(message)` and
+`requeteInvalide(message, details)`. Both are declared here but not called yet: the routes of
+this step still build `new HttpError(404, ...)` by hand, and the shortcuts come into service at
+step 10, once the business rules move into a service layer.
+
+`src/lib/async-handler.js` is one line of real work:
+
+```js
+export function asyncHandler(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+```
+
+`Promise.resolve` accepts a synchronous return value too, so the wrapper is harmless on
+handlers that are not async yet. It is applied everywhere from this step on, so that step 12
+can turn the handlers async with nothing else to change.
+
+`src/middlewares/erreurs.js` exports two middlewares. `routeInconnue` calls
+`next(new HttpError(404, 'Route introuvable'))` rather than answering directly, so an unknown
+URL produces exactly the same envelope as any other error. `gestionErreurs(err, req, res,
+next)` logs with `logger.error`, derives the status from `err.statut || 500`, and answers
+`{ erreur: { statut, message, details } }`. A 500 message is replaced by
+`'Erreur interne du serveur'`, because a real message may contain a file path or an SQL
+query.
+
+`src/routes/livres.routes.js` now throws `new HttpError(404, 'Livre introuvable')` and wraps
+every handler in `asyncHandler`. `src/index.js` registers `routeInconnue` then
+`gestionErreurs` after all routers.
+
+### Common mistake
+
+Declaring the error middleware with three parameters. Express counts arity, so
+`(err, req, res)` is registered as an ordinary middleware, is never called with an error, and
+the application answers with the default HTML error page instead. The unused `next` must
+stay.
+
+Registering `routeInconnue` before the routers is the other order mistake: it then catches
+every request and the entire API answers 404.
+
+### Exercise
+
+Make a validation error return 400 with the list of problems, using the existing pieces
+only, and check what the client receives.
+
+Solution.
+
+```js
+import { requeteInvalide } from '../lib/erreurs.js';
+
+router.post('/', asyncHandler((req, res) => {
+  if (!req.body.titre) {
+    throw requeteInvalide('Donnees invalides', ['titre est requis']);
+  }
+
+  res.status(201).json(ajouterLivre(req.body));
+}));
+```
+
+The response is `{ "erreur": { "statut": 400, "message": "Donnees invalides", "details":
+["titre est requis"] } }`. The route says what is wrong, the middleware decides the shape,
+and moving that check into a reusable middleware is exactly what step 11 does.

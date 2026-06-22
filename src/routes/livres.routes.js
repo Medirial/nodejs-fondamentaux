@@ -7,12 +7,16 @@ import {
   supprimerLivre,
   trouverLivreParId
 } from '../lib/catalogue.js';
+import { asyncHandler } from '../lib/async-handler.js';
+import { HttpError } from '../lib/erreurs.js';
 
 // Un routeur est une mini application Express que l'on branche ensuite ou l'on veut.
 // Les chemins declares ici sont relatifs au point de montage, d'ou le '/' tout court.
 const router = express.Router();
 
-router.get('/', (req, res) => {
+// Les handlers sont encore synchrones, mais on les enveloppe des maintenant : a l'etape 12
+// ils deviendront async et le filet de securite sera deja en place.
+router.get('/', asyncHandler((req, res) => {
   const livres = listerLivres();
   const filtre = req.query.disponible;
 
@@ -25,50 +29,45 @@ router.get('/', (req, res) => {
   }
 
   res.json(livres);
-});
+}));
 
-router.get('/:id', (req, res) => {
+// Le throw remplace le res.status(404).json(...) ecrit a la main : la route decrit le probleme,
+// c'est le middleware d'erreur qui decide de la forme de la reponse.
+router.get('/:id', asyncHandler((req, res) => {
   const id = Number(req.params.id);
   const livre = trouverLivreParId(id);
 
   if (!livre) {
-    res.status(404).json({ erreur: 'Livre introuvable' });
-    return;
+    throw new HttpError(404, 'Livre introuvable');
   }
 
   res.json(livre);
-});
+}));
 
-// 201 Created et non 200 : la reponse annonce qu'une ressource a ete creee, et on renvoie
-// la version enregistree par le serveur, avec son id, pas le corps envoye par le client.
-router.post('/', (req, res) => {
+router.post('/', asyncHandler((req, res) => {
   const livre = ajouterLivre(req.body);
   res.status(201).json(livre);
-});
+}));
 
-router.put('/:id', (req, res) => {
+router.put('/:id', asyncHandler((req, res) => {
   const id = Number(req.params.id);
   const livre = modifierLivre(id, req.body);
 
   if (!livre) {
-    res.status(404).json({ erreur: 'Livre introuvable' });
-    return;
+    throw new HttpError(404, 'Livre introuvable');
   }
 
   res.json(livre);
-});
+}));
 
-// 204 No Content veut dire "c'est fait, il n'y a rien a lire". res.end() et pas res.json(),
-// car un corps sur un 204 est interdit par la specification HTTP.
-router.delete('/:id', (req, res) => {
+router.delete('/:id', asyncHandler((req, res) => {
   const id = Number(req.params.id);
 
   if (!supprimerLivre(id)) {
-    res.status(404).json({ erreur: 'Livre introuvable' });
-    return;
+    throw new HttpError(404, 'Livre introuvable');
   }
 
   res.status(204).end();
-});
+}));
 
 export default router;

@@ -11,7 +11,7 @@ exercise completed.
 - [x] step-06-routing-avec-express-router : moves the book routes into an express.Router mounted on /api/livres and filters on req.query.disponible
 - [x] step-07-middlewares-et-journalisation : adds morgan plus a home made logger and a timing middleware built on res.on('finish')
 - [x] step-08-parsing-du-body-json : enables express.json() and adds POST, PUT and DELETE with 201 and 204 responses
-- [ ] step-09-gestion-centralisee-des-erreurs : introduces HttpError, asyncHandler, a 404 catch all and a single error middleware
+- [x] step-09-gestion-centralisee-des-erreurs : introduces HttpError, asyncHandler, a 404 catch all and a single error middleware
 - [ ] step-10-architecture-en-couches : splits app.js from server.js and routes from controllers, services and business rules
 - [ ] step-11-validation-des-entrees : validates request bodies against declarative schemas and answers 400 with the list of messages
 - [ ] step-12-persistance-dans-un-fichier-json : replaces the in memory array with a repository writing data/livres.json, and makes every layer async
