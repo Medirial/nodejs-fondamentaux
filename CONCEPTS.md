@@ -457,3 +457,79 @@ export function dureeMax(seuilMs) {
 ```
 
 La fonction externe ne fait rien d'autre que capturer le seuil et renvoyer le vrai middleware. Ce motif de middleware parametre revient a l'etape 11 avec `validerCorps(schema)` et a l'etape 17 avec `autoriser(...roles)`.
+
+
+## 08 Lire le corps des requetes et ecrire des donnees
+
+### Le probleme
+L'API sait repondre, pas recevoir. Tant qu'elle ne traite que des `GET`, elle n'est qu'une vitrine: aucun client ne peut ajouter un livre, corriger une annee ou retirer une fiche.
+
+Le corps d'une requete arrive sous forme de flux d'octets. Node ne le lit pas tout seul, et `req.body` vaut `undefined` tant que personne n'a fait ce travail.
+
+### Le principe
+`express.json()` est un middleware qui lit le flux, verifie le `Content-Type`, parse le JSON et depose le resultat dans `req.body`. Il ne se declenche que si le client annonce `application/json`.
+
+Les verbes HTTP portent une intention. `POST` cree une ressource sous une collection, `PUT` remplace une ressource identifiee, `DELETE` la retire. Le verbe fait partie du contrat, au meme titre que le chemin.
+
+Les codes de reponse suivent la meme logique. 201 signale une creation et s'accompagne de la ressource creee, telle que le serveur l'a enregistree. 204 signale un succes sans contenu, et la specification HTTP interdit alors tout corps de reponse.
+
+Un identifiant ne doit jamais venir du client. Le serveur seul decide de la numerotation, sinon deux ressources peuvent porter le meme identifiant.
+
+### Dans le projet
+`src/index.js` active la lecture du corps avant le montage des routeurs.
+
+```js
+app.use(express.json());
+```
+
+`src/lib/catalogue.js` gagne un compteur et trois fonctions de mutation. `ajouterLivre` incremente le compteur, construit l'objet et le pousse dans le tableau. `modifierLivre` fusionne les champs recus avec `Object.assign`, ce qui mute l'objet deja present dans le tableau. `supprimerLivre` retire l'element et renvoie un booleen.
+
+Le compteur merite un mot.
+
+```js
+let dernierId = livres.length;
+```
+
+Prendre `livres.length + 1` comme identifiant paraitrait plus simple, mais apres une suppression deux livres finiraient par porter le meme numero. Un compteur qui ne recule jamais evite ce piege.
+
+`src/routes/livres.routes.js` accueille les trois nouvelles routes: `POST /` repond 201 avec le livre cree, `PUT /:id` repond 200 ou 404, `DELETE /:id` repond 204 sans corps ou 404.
+
+```js
+router.delete('/:id', (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!supprimerLivre(id)) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.status(204).end();
+});
+```
+
+Aucune validation du corps n'est faite a cette etape. C'est volontaire: il faut avoir vu ce qu'un corps non controle permet d'ecrire avant d'apprecier l'etape 11.
+
+### Piege courant
+Envoyer un `POST` sans en-tete `Content-Type: application/json`. Le middleware ne traite pas la requete, `req.body` reste vide, et le serveur cree un livre entierement `undefined` sans le moindre message d'erreur.
+
+Second piege: repondre `res.status(204).json(livre)`. Express n'envoie pas le corps sur un 204, et certains clients signalent une reponse malformee. Un 204 se termine par `res.end()`.
+
+### Exercice
+Ajouter une route `PATCH /:id/disponibilite` qui inverse la disponibilite d'un livre et renvoie le livre mis a jour, ou un 404.
+
+Solution.
+
+```js
+router.patch('/:id/disponibilite', (req, res) => {
+  const livre = trouverLivreParId(Number(req.params.id));
+
+  if (!livre) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.json(modifierLivre(livre.id, { disponible: !livre.disponible }));
+});
+```
+
+`PATCH` convient mieux que `PUT` ici, puisqu'on modifie un seul champ au lieu de remplacer la ressource. Cette route n'a pas besoin de corps du tout: l'action est entierement decrite par le chemin, ce qui la rend impossible a mal remplir. Le troisieme bloc 404 identique aux deux autres, en revanche, confirme qu'il est temps de centraliser la gestion des erreurs.
