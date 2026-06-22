@@ -733,3 +733,89 @@ router.post('/', asyncHandler((req, res) => {
 The response is `{ "erreur": { "statut": 400, "message": "Donnees invalides", "details":
 ["titre est requis"] } }`. The route says what is wrong, the middleware decides the shape,
 and moving that check into a reusable middleware is exactly what step 11 does.
+
+
+## 10 Layered architecture and app / server split
+
+### The problem
+
+A route handler that reads `req`, applies a business rule, touches the data and builds the
+response mixes four responsibilities in ten lines. It cannot be tested without an HTTP
+request, the business rule cannot be reused from a command line script, and changing the
+storage means editing every route. On top of that, an application that calls `app.listen` at
+import time cannot be imported by a test without reserving a port.
+
+### The idea
+
+Each layer talks only to the one below it. The router maps a method and a path to a
+function. The controller translates: it extracts what the service needs from `req` and turns
+the result into a response. The service holds the business rules and knows nothing about HTTP.
+The data access lives below it, and the service is its only caller.
+
+Separately, building the application and starting it become two files. `app.js` exports a
+configured Express application with no `listen`, `server.js` imports it and binds the port.
+
+### In this project
+
+`src/app.js` registers `morgan`, `journal`, `express.json()`, the welcome route, the book
+router, then `routeInconnue` and `gestionErreurs`, and exports the app by default. There is
+no `app.listen` in it, with a comment explaining that this is what lets Supertest import it
+at step 18.
+
+`src/server.js` imports `app`, defines `PORT` and calls `app.listen`. `src/index.js` is
+deleted, and `package.json` points `start` and `main`
+at `src/server.js`.
+
+`src/services/livres.service.js` holds `lister`, `obtenirParId`, `creer`, `modifier` and
+`supprimer`. It is the only module importing `src/lib/catalogue.js`, and it throws
+`nonTrouve('Livre introuvable')` because a missing book is a business decision, not a transport
+one. The shortcut from `src/lib/erreurs.js` replaces `new HttpError(404, ...)` here and in every
+service that follows: the status is written in one place, and the code that spots the problem
+only has to name the case.
+
+`src/controllers/livres.controller.js` contains no `if` at all:
+
+```js
+export function obtenir(req, res) {
+  const livre = livresService.obtenirParId(Number(req.params.id));
+  res.status(200).json(livre);
+}
+```
+
+`src/routes/livres.routes.js` shrinks to five lines mapping paths to controller functions
+wrapped in `asyncHandler`, and reads like a table of contents.
+
+### Common mistake
+
+Letting `req` or `res` leak into the service, usually by passing the whole `req.query` object
+or by calling `res.json` from there. The service then depends on Express again, cannot be
+unit tested, and the layering exists only on paper.
+
+The reverse mistake is putting business rules back in the controller, for instance checking
+that the book exists before calling the service. The rule then lives in two places and the
+two versions eventually disagree.
+
+### Exercise
+
+Add a route returning the number of available books, going through all three layers.
+
+Solution.
+
+```js
+// src/services/livres.service.js
+export function compterDisponibles() {
+  return listerLivres().filter((livre) => livre.disponible).length;
+}
+
+// src/controllers/livres.controller.js
+export function compter(req, res) {
+  res.status(200).json({ disponibles: livresService.compterDisponibles() });
+}
+
+// src/routes/livres.routes.js
+router.get('/statistiques', asyncHandler(livresController.compter));
+```
+
+The counting rule lives in the service, the response shape in the controller, the URL in the
+router. `/statistiques` must be declared before `/:id`, otherwise Express matches the
+parameterised route first and the service receives `NaN`.
