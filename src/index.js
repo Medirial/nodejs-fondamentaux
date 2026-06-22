@@ -15,6 +15,10 @@ const app = express();
 app.use(morgan('dev'));
 app.use(journal);
 
+// Sans ce middleware, req.body vaut undefined : Express ne lit pas le corps de la requete
+// tout seul. express.json() ne se declenche que si le Content-Type est application/json.
+app.use(express.json());
+
 app.get('/', (req, res) => {
   res.json({ message: 'API Bibliotheque', version: '1.0.0' });
 });

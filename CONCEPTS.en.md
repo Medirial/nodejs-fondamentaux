@@ -574,3 +574,78 @@ export function tempsReponse(req, res, next) {
 Headers must be written before the body starts, and `finish` fires once everything is gone,
 so `setHeader` would throw `ERR_HTTP_HEADERS_SENT`. Wrapping `res.end` is the usual
 workaround, and it shows that a timing header is harder than a timing log.
+
+
+## 08 Parsing the request body and writing data
+
+### The problem
+
+Reading data is half an API. Creating, updating and deleting need the client to send a
+payload, and that payload arrives as a stream of bytes. Express does not read it for you:
+`req.body` is `undefined` until something buffers the chunks, concatenates them and parses
+the result. Choosing the right status code for the answer is the other half of the question,
+because `200` for everything throws away information the client could use.
+
+### The idea
+
+`express.json()` is a middleware that reads the body when the request carries
+`Content-Type: application/json`, parses it and stores the result in `req.body`. It ignores
+other media types, so a form upload passes through untouched.
+
+On the HTTP side, three codes matter here. `201 Created` says a resource now exists and the
+answer carries the server's version of it, with its identifier. `200 OK` fits an update, since
+the resource already existed. `204 No Content` says the operation succeeded and there is
+nothing to read, and the specification forbids a body on that status.
+
+### In this project
+
+`src/index.js` registers `app.use(express.json())` before mounting the routers.
+
+`src/lib/catalogue.js` gains an identifier counter and three functions. `ajouterLivre` bumps
+`dernierId`, defaults `disponible` to `true` when absent, pushes the object and returns it.
+The counter is deliberate: `livres.length + 1` would hand the same id to two books after a
+deletion. `modifierLivre(id, champs)` uses `Object.assign` to mutate the object already in
+the array, and returns `undefined` when the book does not exist. `supprimerLivre(id)` splices
+the entry out and returns a boolean.
+
+`src/routes/livres.routes.js` gains the three verbs. `POST /` answers 201 with the created
+book. `PUT /:id` answers 200 or 404. `DELETE /:id` answers `res.status(204).end()`, with
+`end()` and not `json()`, or 404.
+
+No validation happens yet, and that is explicit: `ajouterLivre(req.body)` accepts anything,
+including a book with no title, and step 11 fixes it.
+
+### Common mistake
+
+Sending a POST without the `Content-Type: application/json` header. `express.json()` skips
+the request, `req.body` stays undefined, and destructuring it throws a 500 that looks like a
+server bug while the problem is on the client side. With `curl`, `-H "Content-Type:
+application/json"` is not optional.
+
+The other classic is `res.status(204).json(livre)`. Some clients tolerate it, proxies and
+strict HTTP libraries do not, and the failure appears far from the code that caused it.
+
+### Exercise
+
+Add `PATCH /:id/disponibilite` that flips the availability of a book without touching any
+other field, and answers 404 when the book is unknown.
+
+Solution.
+
+```js
+router.patch('/:id/disponibilite', (req, res) => {
+  const id = Number(req.params.id);
+  const livre = trouverLivreParId(id);
+
+  if (!livre) {
+    res.status(404).json({ erreur: 'Livre introuvable' });
+    return;
+  }
+
+  res.json(modifierLivre(id, { disponible: !livre.disponible }));
+});
+```
+
+The book is read before being modified because the new value depends on the old one. This
+route needs no body at all, so it works whether or not the client sends `Content-Type`, which
+is a good way to check that `express.json()` really is optional for empty payloads.
