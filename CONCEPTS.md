@@ -884,3 +884,70 @@ const config = Object.freeze({ port, nodeEnv, logLevel, dataFile, apiTitre });
 ```
 
 La route lit alors `config.apiTitre` au lieu d'une chaine ecrite en dur, et `.env.example` gagne la ligne `API_TITRE=API Bibliotheque`. Une valeur par defaut est acceptable ici parce qu'un titre n'est pas un secret; l'etape 17 montrera le cas inverse, ou toute valeur de repli serait dangereuse.
+
+
+## 14 Connexion a SQLite et initialisation du schema
+
+### Le probleme
+Le stockage fichier atteint ses limites, et le repository les enumere lui meme: relecture complete a chaque appel, aucun langage de requete, aucune protection contre deux ecritures simultanees, aucune relation entre entites.
+
+Cette derniere limite est la plus genante pour la suite. Le champ `auteur` est une chaine libre recopiee dans chaque livre: rien n'empeche deux orthographes du meme auteur, et rien ne permet de lui attacher une nationalite ou de lister ses ouvrages.
+
+Une base relationnelle repond a tout cela, mais installer un serveur PostgreSQL pour apprendre ajouterait une difficulte sans rapport avec le sujet.
+
+### Le principe
+SQLite est une base relationnelle complete contenue dans un fichier. Aucun serveur a demarrer, aucun port a ouvrir: le processus Node lit et ecrit directement le fichier.
+
+`better-sqlite3` expose cette base avec une interface synchrone. Le choix surprend dans un ecosysteme asynchrone, mais il est justifie: il n'y a ni reseau ni attente, seulement des lectures disque tres courtes, et l'absence de promesses simplifie beaucoup le code.
+
+Deux pragmas sont a poser des l'ouverture. `foreign_keys = ON` active la verification des cles etrangeres, desactivee par defaut pour raisons de compatibilite historique. `journal_mode = WAL` place les ecritures dans un journal separe, de sorte que les lectures ne soient plus bloquees pendant une ecriture.
+
+Le schema, enfin, se decrit en SQL et s'applique par un script rejouable. `CREATE TABLE IF NOT EXISTS` rend l'operation idempotente, c'est a dire sans effet supplementaire quand on la rejoue.
+
+### Dans le projet
+`better-sqlite3` est installe, `DB_FILE=data/bibliotheque.db` rejoint `.env.example` et `.env`, et `src/config/env.js` expose `config.dbFile`.
+
+`src/db/database.js` ouvre la connexion et l'exporte par defaut.
+
+```js
+mkdirSync(path.dirname(fichierBase), { recursive: true });
+
+const db = new Database(fichierBase);
+db.pragma('foreign_keys = ON');
+db.pragma('journal_mode = WAL');
+```
+
+La creation du dossier parent evite une erreur d'ouverture sur un depot fraichement clone, ou `data/` ne contient qu'un `.gitkeep`.
+
+`scripts/init-db.js`, appele par `npm run db:init`, envoie tout le schema en une seule commande `db.exec`. Quatre tables sont creees: `auteurs`, `livres` avec `auteur_id INTEGER NOT NULL REFERENCES auteurs(id)`, `utilisateurs` avec `email` unique et `mot_de_passe_hash`, et `emprunts` qui reference un livre et un utilisateur.
+
+Le meme script insere ensuite des donnees de depart de facon idempotente.
+
+```js
+const insererAuteur = db.prepare(
+  'INSERT OR IGNORE INTO auteurs (nom, nationalite) VALUES (@nom, @nationalite)'
+);
+```
+
+`INSERT OR IGNORE` s'appuie sur la contrainte `UNIQUE` de `auteurs.nom`: un second passage ne cree pas de doublon et ne leve pas d'erreur. Le script affiche pour finir le nombre de lignes par table.
+
+L'API continue de fonctionner sur le repository JSON a cette etape. Seul le schema existe, et le basculement se fera a l'etape 15.
+
+### Piege courant
+Croire que les cles etrangeres sont appliquees parce qu'elles sont declarees. Sans le pragma `foreign_keys = ON`, pose a chaque ouverture de connexion et non une fois pour toutes dans le fichier, SQLite accepte un livre dont l'`auteur_id` ne correspond a rien.
+
+Autre piege: versionner le fichier de base. Il change a chaque insertion, ne se fusionne pas et contiendra un jour des donnees reelles. `.gitignore` couvre `data/*.db`, et le mode WAL ajoute des fichiers voisins en `-wal` et `-shm` qu'il faut ignorer aussi.
+
+### Exercice
+Ajouter une table `categories` et une colonne `categorie_id` sur `livres`, en gardant le script rejouable sur une base deja creee.
+
+Solution.
+
+```sql
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  libelle TEXT NOT NULL UNIQUE
+);
+```
+
+La colonne, elle, ne peut pas etre ajoutee par un simple `CREATE TABLE IF NOT EXISTS`, puisque la table `livres` existe deja. Il faut un `ALTER TABLE livres ADD COLUMN categorie_id INTEGER REFERENCES categories(id)`, qui echoue si la colonne est deja presente. On l'entoure donc d'un test sur `PRAGMA table_info(livres)`, ce qui est la version artisanale de ce que font les outils de migration.

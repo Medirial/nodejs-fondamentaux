@@ -16,7 +16,7 @@ exercise completed.
 - [x] step-11-validation-des-entrees : validates request bodies against declarative schemas and answers 400 with the list of messages
 - [x] step-12-persistance-dans-un-fichier-json : replaces the in memory array with a repository writing data/livres.json, and makes every layer async
 - [x] step-13-variables-d-environnement : loads .env with dotenv and centralises port, log level and data file in a validated frozen config
-- [ ] step-14-base-de-donnees-sqlite : opens data/bibliotheque.db with better-sqlite3 and creates the four tables with a replayable init script
+- [x] step-14-base-de-donnees-sqlite : opens data/bibliotheque.db with better-sqlite3 and creates the four tables with a replayable init script
 - [ ] step-15-crud-avec-sqlite : rewrites the repositories with prepared statements and a join, and adds the authors resource
 - [ ] step-16-utilisateurs-et-hachage-bcryptjs : adds sign up, bcrypt password hashing and a public view that never exposes the hash
 - [ ] step-17-authentification-jwt-et-emprunts : signs JWT tokens on login, protects the write routes and adds the borrowing cycle inside SQLite transactions

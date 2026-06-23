@@ -6,10 +6,12 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "seed:json": "node scripts/seed-json.js"
+    "seed:json": "node scripts/seed-json.js",
+    "db:init": "node scripts/init-db.js"
   },
   "license": "MIT",
   "dependencies": {
+    "better-sqlite3": "^13.0.3",
     "dotenv": "^17.4.2",
     "express": "^4.22.2",
     "morgan": "^1.11.0"
