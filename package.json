@@ -6,7 +6,6 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "seed:json": "node scripts/seed-json.js",
     "db:init": "node scripts/init-db.js"
   },
   "license": "MIT",

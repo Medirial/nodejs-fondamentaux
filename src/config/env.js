@@ -7,7 +7,6 @@ const NODE_ENV_AUTORISES = ['development', 'test', 'production'];
 const port = Number(process.env.PORT || 3000);
 const nodeEnv = process.env.NODE_ENV || 'development';
 const logLevel = process.env.LOG_LEVEL || 'info';
-const dataFile = process.env.DATA_FILE || 'data/livres.json';
 const dbFile = process.env.DB_FILE || 'data/bibliotheque.db';
 
 // Echouer au demarrage plutot qu'a la premiere requete. Un PORT mal saisi doit arreter
@@ -22,6 +21,6 @@ if (!NODE_ENV_AUTORISES.includes(nodeEnv)) {
 
 // Object.freeze empeche un module de modifier la configuration en cours d'execution.
 // Une config qui change en pleine vie du processus est une source de bugs impossibles a reproduire.
-const config = Object.freeze({ port, nodeEnv, logLevel, dataFile, dbFile });
+const config = Object.freeze({ port, nodeEnv, logLevel, dbFile });
 
 export default config;

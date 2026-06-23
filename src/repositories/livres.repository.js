@@ -1,71 +1,102 @@
-import config from '../config/env.js';
-import { cheminProjet, ecrireJson, lireJson } from '../lib/fichiers.js';
+import db from '../db/database.js';
 
-// Limites assumees de cette implementation, et raisons du passage a SQLite plus loin :
-// - chaque appel relit et reecrit le fichier entier, donc le cout grandit avec le nombre de livres ;
-// - il n'y a aucun langage de requete, tout filtre se fait a la main en JavaScript ;
-// - deux requetes simultanees peuvent lire la meme version et l'une ecrasera l'autre ;
-// - aucune relation entre entites, aucune contrainte d'integrite, aucun index.
+// Les requetes sont preparees une seule fois, au chargement du module. SQLite analyse et
+// compile alors le SQL, puis chaque .get() ou .run() reutilise ce plan. Prepare a l'interieur
+// d'une fonction, le travail serait refait a chaque appel.
+const SELECT_BASE = `
+  SELECT l.id, l.titre, l.auteur_id, l.annee, l.disponible, l.cree_le, a.nom AS auteur
+  FROM livres l
+  LEFT JOIN auteurs a ON a.id = l.auteur_id
+`;
 
-// DATA_FILE est relatif a la racine du projet, cheminProjet le rend absolu. C'est ce qui
-// permettra plus tard de pointer un fichier different pendant les tests sans toucher au code.
-const FICHIER = cheminProjet(config.dataFile);
+const selectTous = db.prepare(`${SELECT_BASE} ORDER BY l.id`);
+const selectParDisponibilite = db.prepare(`${SELECT_BASE} WHERE l.disponible = ? ORDER BY l.id`);
+const selectParId = db.prepare(`${SELECT_BASE} WHERE l.id = ?`);
+const insertLivre = db.prepare(
+  'INSERT INTO livres (titre, auteur_id, annee, disponible) VALUES (@titre, @auteur_id, @annee, @disponible)'
+);
+const deleteLivre = db.prepare('DELETE FROM livres WHERE id = ?');
 
-export async function lireTous() {
-  return lireJson(FICHIER, []);
-}
-
-export async function trouverParId(id) {
-  const livres = await lireTous();
-  return livres.find((livre) => livre.id === id);
-}
-
-export async function inserer(livre) {
-  const livres = await lireTous();
-
-  // On repart du maximum present dans le fichier plutot que d'un compteur en memoire :
-  // le compteur repartirait de zero au redemarrage et ecraserait des identifiants existants.
-  const idMax = livres.reduce((max, courant) => Math.max(max, courant.id), 0);
-
-  const nouveauLivre = {
-    id: idMax + 1,
-    titre: livre.titre,
-    auteur: livre.auteur,
-    annee: livre.annee,
-    disponible: livre.disponible === undefined ? true : livre.disponible
-  };
-
-  livres.push(nouveauLivre);
-  await ecrireJson(FICHIER, livres);
-
-  return nouveauLivre;
-}
-
-export async function mettreAJour(id, champs) {
-  const livres = await lireTous();
-  const position = livres.findIndex((livre) => livre.id === id);
-
-  if (position === -1) {
+// SQLite n'a pas de type booleen, il stocke 0 ou 1. Tout passe par cette fonction pour
+// que la frontiere entre le monde SQL et le monde JavaScript soit a un seul endroit.
+function mapperLivre(ligne) {
+  if (!ligne) {
     return undefined;
   }
 
-  // L'id est repose apres l'etalement des champs : meme si le client envoie un id dans
-  // son corps de requete, il ne peut pas renumeroter la ressource au passage.
-  const livreMisAJour = { ...livres[position], ...champs, id };
-  livres[position] = livreMisAJour;
+  return {
+    id: ligne.id,
+    titre: ligne.titre,
+    auteur_id: ligne.auteur_id,
+    auteur: ligne.auteur,
+    annee: ligne.annee,
+    disponible: ligne.disponible === 1,
+    cree_le: ligne.cree_le
+  };
+}
 
-  await ecrireJson(FICHIER, livres);
-  return livreMisAJour;
+// better-sqlite3 est synchrone : ces await ne font rien attendre du tout. On garde quand meme
+// les fonctions async pour que services et controleurs restent identiques, et pour pouvoir
+// passer un jour a un pilote reseau (PostgreSQL, MySQL) sans toucher aux couches du dessus.
+export async function lireTous({ disponible } = {}) {
+  if (disponible === undefined) {
+    return selectTous.all().map(mapperLivre);
+  }
+
+  return selectParDisponibilite.all(disponible ? 1 : 0).map(mapperLivre);
+}
+
+export async function trouverParId(id) {
+  return mapperLivre(selectParId.get(id));
+}
+
+export async function inserer({ titre, auteur_id, annee, disponible }) {
+  const resultat = insertLivre.run({
+    titre,
+    auteur_id,
+    annee: annee ?? null,
+    disponible: disponible === false ? 0 : 1
+  });
+
+  return mapperLivre(selectParId.get(resultat.lastInsertRowid));
+}
+
+export async function mettreAJour(id, champs) {
+  const colonnes = [];
+  const parametres = { id };
+
+  // On ne construit le SET qu'avec les champs reellement envoyes, et la liste des colonnes
+  // autorisees est ecrite en dur : sans cette liste blanche, un client pourrait glisser
+  // n'importe quel nom de colonne dans le corps de sa requete.
+  for (const nom of ['titre', 'auteur_id', 'annee']) {
+    if (champs[nom] !== undefined) {
+      colonnes.push(`${nom} = @${nom}`);
+      parametres[nom] = champs[nom];
+    }
+  }
+
+  if (champs.disponible !== undefined) {
+    colonnes.push('disponible = @disponible');
+    parametres.disponible = champs.disponible ? 1 : 0;
+  }
+
+  if (colonnes.length === 0) {
+    return trouverParId(id);
+  }
+
+  const resultat = db
+    .prepare(`UPDATE livres SET ${colonnes.join(', ')} WHERE id = @id`)
+    .run(parametres);
+
+  if (resultat.changes === 0) {
+    return undefined;
+  }
+
+  return mapperLivre(selectParId.get(id));
 }
 
 export async function supprimer(id) {
-  const livres = await lireTous();
-  const restants = livres.filter((livre) => livre.id !== id);
-
-  if (restants.length === livres.length) {
-    return false;
-  }
-
-  await ecrireJson(FICHIER, restants);
-  return true;
+  // changes vaut le nombre de lignes reellement touchees : c'est la facon la plus simple
+  // de distinguer "supprime" de "cet id n'existait pas".
+  return deleteLivre.run(id).changes > 0;
 }
