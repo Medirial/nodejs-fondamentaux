@@ -14,7 +14,7 @@ Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee qu
 - [x] step-10-architecture-en-couches : separation routes, controleurs et services, et extraction du demarrage dans src/server.js
 - [x] step-11-validation-des-entrees : schemas de validation, middleware validerCorps et reponse 400 detaillee
 - [x] step-12-persistance-dans-un-fichier-json : couche repository sur data/livres.json et propagation de async dans les couches
-- [ ] step-13-variables-d-environnement : dotenv, .env.example et module de configuration valide au demarrage
+- [x] step-13-variables-d-environnement : dotenv, .env.example et module de configuration valide au demarrage
 - [ ] step-14-base-de-donnees-sqlite : connexion better-sqlite3, pragmas foreign_keys et WAL, script d'initialisation du schema
 - [ ] step-15-crud-avec-sqlite : repositories SQL avec requetes preparees et jointure, ressource auteurs complete
 - [ ] step-16-utilisateurs-et-hachage-bcryptjs : inscription, hachage bcrypt avec sel et non exposition du mot de passe

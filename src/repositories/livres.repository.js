@@ -1,3 +1,4 @@
+import config from '../config/env.js';
 import { cheminProjet, ecrireJson, lireJson } from '../lib/fichiers.js';
 
 // Limites assumees de cette implementation, et raisons du passage a SQLite plus loin :
@@ -6,7 +7,9 @@ import { cheminProjet, ecrireJson, lireJson } from '../lib/fichiers.js';
 // - deux requetes simultanees peuvent lire la meme version et l'une ecrasera l'autre ;
 // - aucune relation entre entites, aucune contrainte d'integrite, aucun index.
 
-const FICHIER = cheminProjet('data', 'livres.json');
+// DATA_FILE est relatif a la racine du projet, cheminProjet le rend absolu. C'est ce qui
+// permettra plus tard de pointer un fichier different pendant les tests sans toucher au code.
+const FICHIER = cheminProjet(config.dataFile);
 
 export async function lireTous() {
   return lireJson(FICHIER, []);

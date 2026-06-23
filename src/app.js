@@ -1,6 +1,7 @@
 import express from 'express';
 import morgan from 'morgan';
 
+import config from './config/env.js';
 import { gestionErreurs, routeInconnue } from './middlewares/erreurs.js';
 import { journal } from './middlewares/journal.js';
 import livresRouter from './routes/livres.routes.js';
@@ -9,7 +10,9 @@ const app = express();
 
 // L'ordre de declaration reste l'ordre d'execution : journalisation, puis lecture du corps,
 // puis routes, puis erreurs. Deplacer une seule de ces lignes change le comportement.
-app.use(morgan('dev'));
+// Cote format, dev est colore et compact pour le terminal, combined suit la convention
+// Apache que savent lire les outils d'analyse de journaux en production.
+app.use(morgan(config.nodeEnv === 'development' ? 'dev' : 'combined'));
 app.use(journal);
 app.use(express.json());
 
