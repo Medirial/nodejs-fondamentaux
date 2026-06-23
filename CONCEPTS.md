@@ -823,3 +823,64 @@ export async function compter() {
 ```
 
 Cote service et controleur, la fonction se traverse sans surprise, mais la route doit etre declaree avant `GET /:id` dans le routeur, sinon `statistiques` serait pris pour un identifiant. On note aussi que compter oblige a charger tout le fichier en memoire: en SQL, la meme information tiendra dans un `SELECT COUNT(*)` qui ne rapatrie qu'une ligne.
+
+
+## 13 Variables d'environnement avec dotenv
+
+### Le probleme
+Le port 3000 est ecrit en dur dans `src/server.js`, le chemin du fichier de donnees dans le repository, le format de journalisation dans `src/app.js`. Changer l'un de ces reglages demande de modifier du code, donc de refaire un commit et un deploiement.
+
+Le probleme devient serieux des qu'il s'agit d'un secret. Une cle d'API ou un secret de signature ecrit dans un fichier versionne est un secret publie, et le retirer de l'historique est bien plus couteux que de ne jamais l'y mettre.
+
+### Le principe
+La configuration qui varie d'un environnement a l'autre appartient a l'environnement, pas au code. Node l'expose dans `process.env`.
+
+`dotenv` charge un fichier `.env` local dans `process.env` au demarrage. Ce fichier n'est jamais versionne. Un `.env.example` versionne, lui, documente les variables attendues et sert de modele a copier.
+
+Une regle importante: `dotenv` ne remplace jamais une variable deja presente dans `process.env`. Une variable passee en ligne de commande gagne donc toujours sur le fichier, ce dont l'etape 18 tirera parti.
+
+Toute la lecture doit etre centralisee dans un module unique, qui convertit les types, applique les valeurs par defaut et valide. Une configuration invalide doit arreter le processus au demarrage, avec un message clair, plutot que de produire une panne obscure a la premiere requete.
+
+### Dans le projet
+`.env.example` liste `PORT`, `NODE_ENV`, `LOG_LEVEL` et `DATA_FILE`. Le `.env` reel se cree par copie, et l'entree `.env` figure dans `.gitignore` depuis l'etape 01.
+
+`src/config/env.js` commence par l'import a effet de bord, qui doit rester en premiere ligne.
+
+```js
+import 'dotenv/config';
+```
+
+Toute lecture de `process.env` faite avant cette ligne verrait des valeurs indefinies.
+
+Le module convertit, valide et gele.
+
+```js
+if (!Number.isInteger(port) || port <= 0) {
+  throw new Error(`PORT invalide : "${process.env.PORT}". Attendu un entier positif.`);
+}
+
+const config = Object.freeze({ port, nodeEnv, logLevel, dataFile });
+```
+
+`NODE_ENV` est verifie contre la liste `development`, `test`, `production`. `Object.freeze` empeche un module de modifier la configuration en cours d'execution, source de bugs impossibles a reproduire.
+
+Quatre fichiers consomment ensuite cette configuration. `src/server.js` ecoute sur `config.port`. `src/repositories/livres.repository.js` construit son chemin a partir de `config.dataFile`. `src/app.js` choisit le format de morgan selon `config.nodeEnv`, `dev` en developpement et `combined` ailleurs. `src/lib/logger.js` compare le niveau demande a `config.logLevel` dans un tableau ordonne, et ignore ce qui est en dessous du seuil.
+
+Le critere de reussite resume l'interet de l'etape: `PORT=4000 npm start` ecoute sur le port 4000 sans qu'une seule ligne de code ne change.
+
+### Piege courant
+Lire `process.env` directement dans dix fichiers. Chacun applique alors sa propre valeur par defaut, sa propre conversion, et une faute de frappe dans un nom de variable passe inapercue puisque `process.env.PROT` vaut simplement `undefined`.
+
+Autre piege: oublier que toute variable d'environnement est une chaine. `process.env.PORT` vaut `'3000'`, et `app.listen('3000')` fonctionne par tolerance alors qu'une comparaison numerique echouerait. La conversion explicite au chargement evite ces surprises.
+
+### Exercice
+Ajouter une variable `API_TITRE`, avec une valeur par defaut, affichee par la route de bienvenue.
+
+Solution.
+
+```js
+const apiTitre = process.env.API_TITRE || 'API Bibliotheque';
+const config = Object.freeze({ port, nodeEnv, logLevel, dataFile, apiTitre });
+```
+
+La route lit alors `config.apiTitre` au lieu d'une chaine ecrite en dur, et `.env.example` gagne la ligne `API_TITRE=API Bibliotheque`. Une valeur par defaut est acceptable ici parce qu'un titre n'est pas un secret; l'etape 17 montrera le cas inverse, ou toute valeur de repli serait dangereuse.

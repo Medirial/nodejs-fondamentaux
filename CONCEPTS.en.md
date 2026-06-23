@@ -975,3 +975,78 @@ export async function compterParDisponibilite() {
 Counting is a read, and reads belong to the storage layer, which is the only one able to
 optimise them. With a JSON file the whole array is loaded anyway, but at step 15 the same
 function becomes a single `SELECT COUNT(*) ... GROUP BY`, and the service does not change.
+
+
+## 13 Environment variables with dotenv
+
+### The problem
+
+`const PORT = 3000` written in the source means the port is a property of the code, not of
+the deployment. The same is true for the log level, the data file location and, very soon,
+the database path and the token signing secret. Hard coding those values forces a code change
+to deploy elsewhere, and hard coding a secret puts it in the repository history forever.
+
+### The idea
+
+Configuration comes from the environment. `process.env` already carries it, and `dotenv`
+loads a local `.env` file into that object so a developer machine looks like any other
+environment. The `.env` file is never committed, while a committed `.env.example` documents
+which variables are expected.
+
+One module reads `process.env`, applies defaults, converts types and validates. Everything
+else imports that module and never touches `process.env` again. Validation happens at
+startup, because a configuration error must stop the process immediately rather than surface
+on the first request.
+
+### In this project
+
+`.env.example` contains `PORT=3000`, `NODE_ENV=development`, `LOG_LEVEL=info` and
+`DATA_FILE=data/livres.json`. The local `.env` is copied from it and stays ignored by Git,
+an entry already present in `.gitignore` since step 1.
+
+`src/config/env.js` starts with `import 'dotenv/config';` on the very first line. That side
+effect import must come first: any read of `process.env` performed earlier would see
+`undefined`. It then converts `PORT` with `Number`, rejects a non integer or non positive
+value, rejects a `NODE_ENV` outside `development`, `test` and `production`, and exports
+`Object.freeze({ port, nodeEnv, logLevel, dataFile })`. Freezing prevents a module from
+mutating the configuration at runtime, a reliable source of bugs nobody can reproduce.
+
+`src/server.js` uses `config.port`, `src/repositories/livres.repository.js` builds its path
+from `config.dataFile`, `src/app.js` picks the morgan format with
+`config.nodeEnv === 'development' ? 'dev' : 'combined'`, and `src/lib/logger.js` compares
+levels against an ordered array `['debug', 'info', 'warn', 'error']` to drop messages below
+`config.logLevel`. An unknown level gives an index of `-1`, and the logger then prints
+everything rather than silently losing logs because of a typo.
+
+### Common mistake
+
+Reading `process.env.PORT` in a module imported before `dotenv/config` has run. Import order
+in ES modules is resolved depth first before any code executes, so the variable is empty and
+the default value silently wins. Centralising all reads in one module removes the question.
+
+Forgetting that everything in `process.env` is a string is the other one. `app.listen('3000')`
+happens to work, but `if (process.env.DEBUG)` is true even when the value is the string
+`'false'`.
+
+### Exercise
+
+Add a `CORS_ORIGIN` variable with a default of `http://localhost:5173`, validated as an
+absolute URL.
+
+Solution.
+
+```js
+const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+
+try {
+  new URL(corsOrigin);
+} catch {
+  throw new Error(`CORS_ORIGIN invalide : "${corsOrigin}". Attendu une URL absolue.`);
+}
+
+const config = Object.freeze({ port, nodeEnv, logLevel, dataFile, corsOrigin });
+```
+
+The `URL` constructor is the validation, no regular expression needed. The variable is also
+added to `.env.example`, otherwise the next person cloning the project has no way of knowing
+it exists.
