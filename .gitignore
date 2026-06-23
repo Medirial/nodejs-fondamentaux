@@ -7,6 +7,9 @@ node_modules/
 # Bases SQLite generees, elles se recreent avec le script d'initialisation
 data/*.db
 data/*.db-journal
+# Le mode WAL active a l'etape 14 cree ces deux fichiers voisins de la base
+data/*.db-wal
+data/*.db-shm
 
 # Sorties d'execution
 logs/
