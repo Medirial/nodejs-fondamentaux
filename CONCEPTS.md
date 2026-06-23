@@ -951,3 +951,84 @@ CREATE TABLE IF NOT EXISTS categories (
 ```
 
 La colonne, elle, ne peut pas etre ajoutee par un simple `CREATE TABLE IF NOT EXISTS`, puisque la table `livres` existe deja. Il faut un `ALTER TABLE livres ADD COLUMN categorie_id INTEGER REFERENCES categories(id)`, qui echoue si la colonne est deja presente. On l'entoure donc d'un test sur `PRAGMA table_info(livres)`, ce qui est la version artisanale de ce que font les outils de migration.
+
+
+## 15 CRUD complet sur SQLite pour livres et auteurs
+
+### Le probleme
+Le schema existe mais l'API travaille toujours sur `data/livres.json`. Il faut basculer le stockage sans changer le comportement visible de l'API, et sans toucher aux controleurs ni aux routeurs.
+
+Deux difficultes concretes apparaissent au passage. SQLite ne connait pas le type booleen et stocke `0` ou `1`, alors que l'API expose `true` et `false`. Et la mise a jour partielle ne peut pas s'ecrire comme un `UPDATE` fige, puisque le client n'envoie qu'une partie des champs.
+
+Enfin, l'auteur devient une entite a part entiere, avec sa propre table, donc sa propre ressource HTTP.
+
+### Le principe
+Une requete preparee est analysee et compilee une fois par SQLite, puis reutilisee a chaque appel. La preparer au chargement du module plutot que dans la fonction evite de refaire ce travail a chaque requete.
+
+Les parametres sont toujours passes separement du texte SQL, sous forme positionnelle avec `?` ou nommee avec `@nom`. C'est ce qui rend l'injection SQL impossible: la valeur n'est jamais concatenee dans la requete.
+
+Une jointure permet de rapporter en une seule requete des colonnes de deux tables, ici le nom de l'auteur a cote du livre. `LEFT JOIN` conserve le livre meme si l'auteur manque, la ou `JOIN` le ferait disparaitre.
+
+La conversion entre le monde SQL et le monde JavaScript doit se faire a un seul endroit, une fonction de mappage, sans quoi des `0` et des `1` finissent par remonter jusque dans les reponses HTTP.
+
+### Dans le projet
+`src/repositories/livres.repository.js` est reecrit sur `better-sqlite3`. Les requetes sont preparees en tete de module, a partir d'un bloc `SELECT` commun.
+
+```sql
+SELECT l.id, l.titre, l.auteur_id, l.annee, l.disponible, l.cree_le, a.nom AS auteur
+FROM livres l
+LEFT JOIN auteurs a ON a.id = l.auteur_id
+```
+
+`mapperLivre(ligne)` traduit chaque ligne, notamment `disponible: ligne.disponible === 1`.
+
+La mise a jour partielle construit son `SET` a partir des champs reellement envoyes, avec une liste blanche de colonnes ecrite en dur. Sans cette liste, un client pourrait glisser n'importe quel nom de colonne dans son corps de requete.
+
+`supprimer` s'appuie sur le compte de lignes touchees.
+
+```js
+return deleteLivre.run(id).changes > 0;
+```
+
+Les fonctions restent `async` bien que `better-sqlite3` soit synchrone. Le commentaire du fichier l'explique: rien ne change pour les couches superieures, et le jour ou un pilote reseau remplacerait SQLite, la signature serait deja la bonne.
+
+La ressource auteurs est creee sur le meme patron avec `src/repositories/auteurs.repository.js`, `src/services/auteurs.service.js`, `src/controllers/auteurs.controller.js` et `src/routes/auteurs.routes.js`, montes sur `/api/auteurs` dans `src/app.js`. Elle expose la liste, le detail, `GET /api/auteurs/:id/livres` et la creation validee par `src/schemas/auteur.schema.js`.
+
+Le schema de creation d'un livre remplace `auteur` par `auteur_id`, et le service verifie l'existence de l'auteur avant d'inserer.
+
+```js
+import { nonTrouve, requeteInvalide } from '../lib/erreurs.js';
+
+async function verifierAuteurExiste(auteurId) {
+  const auteur = await auteursRepository.trouverParId(auteurId);
+
+  if (!auteur) {
+    throw requeteInvalide(`Aucun auteur avec l'identifiant ${auteurId}`);
+  }
+}
+```
+
+La cle etrangere refuserait deja l'insertion, mais sous forme d'exception technique, donc d'une 500. Une donnee fausse envoyee par le client merite une 400.
+
+Aucun statut n'est ecrit en dur dans la couche metier: `requeteInvalide` porte cette 400, et `nonTrouve` porte les 404 de `obtenirParId`, `modifier` et `supprimer`, dans le service des livres comme dans celui des auteurs.
+
+`scripts/seed-json.js`, `data/livres.json` et la variable `DATA_FILE` disparaissent.
+
+### Piege courant
+Preparer une requete a l'interieur d'une fonction appelee a chaque requete HTTP. Le code fonctionne, mais SQLite recompile le SQL a chaque fois, et l'interet des requetes preparees est perdu.
+
+Autre piege: construire du SQL par concatenation de chaines pour gerer les champs optionnels. Des qu'une valeur venue du client entre dans le texte de la requete, l'injection redevient possible. Seuls les noms de colonnes, choisis dans une liste fermee, peuvent etre interpoles.
+
+### Exercice
+Ajouter `GET /api/auteurs/:id/statistiques` renvoyant le nombre total de livres de l'auteur et le nombre de livres disponibles.
+
+Solution.
+
+```js
+const selectStats = db.prepare(`
+  SELECT COUNT(*) AS total, SUM(disponible) AS disponibles
+  FROM livres WHERE auteur_id = ?
+`);
+```
+
+`SUM(disponible)` fonctionne precisement parce que la colonne vaut `0` ou `1`. Le service reutilise `obtenirParId` pour lever une 404 sur un auteur inconnu, sans quoi la requete renverrait `{ total: 0 }` et laisserait croire que l'auteur existe.

@@ -3,9 +3,12 @@
 // 31 decembre au 1er janvier refuserait a tort un livre publie l'annee suivante.
 const anneeCourante = new Date().getFullYear();
 
+// Le champ auteur en texte libre a disparu au profit de auteur_id. C'est la consequence
+// directe du passage en base relationnelle : l'auteur est maintenant une ligne d'une autre
+// table, et le livre ne stocke plus qu'une reference vers elle.
 export const creationLivre = {
   titre: { type: 'chaine', requis: true, min: 1, max: 200 },
-  auteur: { type: 'chaine', requis: true, min: 1, max: 120 },
+  auteur_id: { type: 'entier', requis: true, min: 1 },
   annee: { type: 'entier', requis: true, min: 1450, max: anneeCourante },
   disponible: { type: 'booleen', requis: false }
 };
@@ -14,7 +17,7 @@ export const creationLivre = {
 // que la disponibilite. Le garde-fou "au moins un champ" est assure par valider().
 export const miseAJourLivre = {
   titre: { type: 'chaine', requis: false, min: 1, max: 200 },
-  auteur: { type: 'chaine', requis: false, min: 1, max: 120 },
+  auteur_id: { type: 'entier', requis: false, min: 1 },
   annee: { type: 'entier', requis: false, min: 1450, max: anneeCourante },
   disponible: { type: 'booleen', requis: false }
 };

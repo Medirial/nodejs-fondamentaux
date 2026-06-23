@@ -1124,3 +1124,90 @@ CREATE INDEX IF NOT EXISTS idx_livres_auteur_id ON livres(auteur_id);
 scans the whole table. `IF NOT EXISTS` applies to indexes exactly as it does to tables, so
 adding the line to the `db.exec` block keeps `npm run db:init` runnable as many times as
 needed.
+
+
+## 15 Full CRUD on SQLite for books and authors
+
+### The problem
+
+The tables exist but nothing uses them. Moving the API onto SQL raises questions the JSON
+file never asked. How are queries written without opening the door to injection. How is a
+book returned with its author name when the two live in different tables. And how far does
+this change ripple upward, given that every service and controller currently awaits an
+asynchronous repository.
+
+### The idea
+
+A prepared statement separates the SQL text from the values. The text is compiled once, the
+values travel apart and are never concatenated into the query, which makes injection
+impossible by construction. `better-sqlite3` prepares with `db.prepare` and runs with
+`.get()` for one row, `.all()` for many and `.run()` for a write.
+
+A `LEFT JOIN` brings related rows together in a single query, so returning a book with its
+author name costs one round trip rather than one query per book. SQLite has no boolean type,
+so one mapping function translates between the stored `0` or `1` and the exposed boolean.
+
+### In this project
+
+`src/repositories/livres.repository.js` prepares its statements at module load, not inside
+the functions, so SQLite compiles each plan once. `SELECT_BASE` carries the join:
+
+```sql
+SELECT l.id, l.titre, l.auteur_id, l.annee, l.disponible, l.cree_le, a.nom AS auteur
+FROM livres l
+LEFT JOIN auteurs a ON a.id = l.auteur_id
+```
+
+`mapperLivre` converts `disponible === 1` into a boolean and every function passes through
+it. `inserer` returns the row read back from `lastInsertRowid`, so the client receives what
+the database actually stored, defaults included. `mettreAJour` builds its `SET` clause from
+the fields present, iterating over a hard coded allowed list, because without that white list
+a client could name any column in its body. `supprimer` returns
+`deleteLivre.run(id).changes > 0`, which distinguishes a deletion from an unknown id.
+
+The functions stay `async` even though the driver is synchronous, so the layers above do not
+change and a future move to a network driver would touch this file only.
+
+The authors resource follows the same pattern in `src/repositories/auteurs.repository.js`,
+`services/auteurs.service.js`, `controllers/auteurs.controller.js` and
+`routes/auteurs.routes.js`, serving `GET /api/auteurs`, `GET /api/auteurs/:id`,
+`GET /api/auteurs/:id/livres` and `POST /api/auteurs` validated by
+`src/schemas/auteur.schema.js`. `listerLivres` calls `obtenirParId` first, so an unknown
+author gives a 404 rather than an empty array suggesting an author with no books.
+
+`src/schemas/livre.schema.js` replaces the free text `auteur` field with a required integer
+`auteur_id`, and `livres.service.js` checks the author exists before inserting, raising
+`requeteInvalide(...)` rather than `new HttpError(400, ...)`. The foreign key would refuse the
+insert anyway, but as a technical exception turned into a 500, while the client only sent a
+wrong value. Books and authors both use `nonTrouve` for their 404s, so no status is hard coded.
+
+`scripts/seed-json.js`, `data/livres.json` and `DATA_FILE` are removed at this step.
+
+### Common mistake
+
+Building SQL by concatenation instead of passing parameters. A title containing a quote
+breaks the query, and a crafted one rewrites it. The only acceptable interpolation in this
+project is a table name taken from a hard coded list, because SQL allows no parameter there.
+
+Returning `disponible` raw is subtler: the API contract silently moves from `true` to `1`,
+and every client comparing with `===` breaks.
+
+### Exercise
+
+Add `GET /api/livres?auteur_id=2` filtering books by author at the SQL level.
+
+Solution.
+
+```js
+const selectParAuteur = db.prepare(`${SELECT_BASE} WHERE l.auteur_id = ? ORDER BY l.id`);
+
+export async function lireTous({ disponible, auteurId } = {}) {
+  if (auteurId !== undefined) {
+    return selectParAuteur.all(auteurId).map(mapperLivre);
+  }
+  // ...
+}
+```
+
+The service converts `req.query.auteur_id` with `Number` before passing it down, since query
+values are strings and SQLite would not match `'2'` against an integer column.

@@ -4,6 +4,7 @@ import morgan from 'morgan';
 import config from './config/env.js';
 import { gestionErreurs, routeInconnue } from './middlewares/erreurs.js';
 import { journal } from './middlewares/journal.js';
+import auteursRouter from './routes/auteurs.routes.js';
 import livresRouter from './routes/livres.routes.js';
 
 const app = express();
@@ -20,6 +21,9 @@ app.get('/', (req, res) => {
   res.json({ message: 'API Bibliotheque', version: '1.0.0' });
 });
 
+// Chaque ressource a son routeur et son prefixe. Ajouter une ressource se resume
+// desormais a une ligne ici plus un dossier de fichiers, sans toucher au reste.
+app.use('/api/auteurs', auteursRouter);
 app.use('/api/livres', livresRouter);
 
 app.use(routeInconnue);
