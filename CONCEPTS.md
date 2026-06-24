@@ -1185,3 +1185,84 @@ export async function rendre(empruntId, utilisateurId) {
 ```
 
 Le controleur passe desormais `Number(req.utilisateur.sub)` en second argument. Le choix d'une 404 plutot que d'une 403 est delibere: une 403 confirmerait a un inconnu l'existence de l'emprunt vise, alors qu'une 404 ne dit rien du tout.
+
+
+## 18 Tests automatises avec Jest et Supertest
+
+### Le probleme
+Toutes les verifications faites jusqu'ici sont manuelles: lancer le serveur, envoyer quelques requetes, lire les reponses. Cette methode ne passe pas l'echelle. Avec dix-huit etapes de code accumule, personne ne reteste a la main les regles de validation, les statuts d'erreur et le cycle d'emprunt apres chaque modification.
+
+Deux difficultes techniques s'ajoutent. Un test qui demarre un vrai serveur sur le port 3000 echoue des qu'un autre processus l'occupe. Et un test qui ecrit dans `data/bibliotheque.db` detruit les donnees de developpement.
+
+### Le principe
+Un test unitaire appelle une fonction et verifie ce qu'elle renvoie, sans reseau ni base. Il est instantane et ne devient jamais intermittent. Un test d'integration parcourt toute la chaine HTTP et verifie le contrat vu par un client de l'API. Les deux sont complementaires.
+
+Supertest demarre lui meme un serveur ephemere sur un port libre a partir de l'application exportee, puis le referme. C'est la separation `app` / `server` de l'etape 10 qui rend cela possible.
+
+L'isolation des donnees est la condition d'un test fiable. Chaque execution doit repartir d'un etat connu, sur une base dediee, sans jamais dependre de l'ordre des suites.
+
+Jest, enfin, ne charge pas les modules ES sans y etre invite, d'ou une commande de lancement particuliere et une configuration qui coupe la transpilation.
+
+### Dans le projet
+`jest` et `supertest` sont installes en dependances de developpement, et les scripts contournent la limitation ESM.
+
+```json
+"test": "node --experimental-vm-modules node_modules/jest/bin/jest.js"
+```
+
+`jest.config.js` fixe `testEnvironment: 'node'`, un `transform` vide qui coupe Babel (sinon `import.meta.url`, utilise dans plusieurs modules, cesserait de fonctionner), `testMatch` sur `tests/**/*.test.js`, `setupFiles` et `maxWorkers: 1`.
+
+`tests/setup/base-test.js` s'execute avant les imports de chaque fichier de test. Il y fixe l'environnement, en profitant du fait que dotenv ne remplace jamais une variable deja definie. `JWT_SECRET` fait partie de la liste et n'est pas optionnel: sans lui, `src/config/env.js` leve son erreur de configuration des le premier import et la totalite de la suite echoue avant le premier test.
+
+```js
+process.env.NODE_ENV = 'test';
+process.env.DB_FILE = 'data/test.db';
+process.env.LOG_LEVEL = 'error';
+process.env.JWT_SECRET = 'secret-de-test-uniquement-non-utilisable-ailleurs';
+process.env.BCRYPT_ROUNDS = '4';
+```
+
+Il rejoue ensuite `src/db/schema.sql`, fichier extrait a cette etape pour etre partage entre `scripts/init-db.js` et les tests, puis vide les tables dans l'ordre des cles etrangeres, enfants avant parents. Vider plutot que supprimer le fichier est un choix explique dans le code: une connexion encore ouverte empeche l'effacement sous Windows.
+
+`tests/unit/validation.test.js` couvre le schema de creation d'un livre, y compris le cas d'un `auteur_id` envoye en chaine, frequent avec un formulaire HTML. `tests/unit/auth.service.test.js` verifie que la reponse ne contient pas le condense, que la colonne commence bien par `$2` et que `bcrypt.compare` reconnait le mot de passe.
+
+`tests/integration/livres.test.js` et `tests/integration/auth.test.js` utilisent Supertest sur l'application importee. Ils verifient la forme complete de l'enveloppe d'erreur, pas seulement le statut.
+
+```js
+expect(reponse.body).toEqual({
+  erreur: { statut: 404, message: 'Livre introuvable', details: null }
+});
+```
+
+C'est ce contrat que les clients de l'API coderont en dur chez eux.
+
+`src/app.js` coupe morgan en environnement de test, sans quoi le rapport de Jest serait noye sous les lignes de requetes.
+
+### Piege courant
+Importer `src/server.js` dans un test. Le port est alors reellement ouvert, la suite ne se termine pas et Jest signale un processus qui refuse de rendre la main. Un test importe `src/app.js`, jamais `src/server.js`.
+
+Autre piege: laisser les suites s'executer en parallele sur la meme base. Elles se videraient mutuellement les tables en cours de route, et les echecs sembleraient aleatoires. `maxWorkers: 1` regle le probleme ici, une base par worker le reglerait a plus grande echelle.
+
+### Exercice
+Ecrire un test d'integration du cycle complet d'emprunt: emprunter un livre, verifier qu'il devient indisponible, le rendre, verifier qu'il redevient disponible.
+
+Solution.
+
+```js
+test('emprunt puis retour mettent a jour la disponibilite', async () => {
+  const entete = { Authorization: `Bearer ${token}` };
+
+  const emprunt = await request(app).post('/api/emprunts').set(entete).send({ livre_id: livreId });
+  expect(emprunt.status).toBe(201);
+
+  const pendant = await request(app).get(`/api/livres/${livreId}`);
+  expect(pendant.body.disponible).toBe(false);
+
+  await request(app).post(`/api/emprunts/${emprunt.body.id}/retour`).set(entete);
+
+  const apres = await request(app).get(`/api/livres/${livreId}`);
+  expect(apres.body.disponible).toBe(true);
+});
+```
+
+Le test verifie l'effet de bord par une lecture publique plutot que par une requete SQL directe: il decrit ce que voit un client de l'API, et resterait valable si le stockage changeait de nouveau.

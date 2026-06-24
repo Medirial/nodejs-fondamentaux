@@ -20,4 +20,4 @@ exercise completed.
 - [x] step-15-crud-avec-sqlite : rewrites the repositories with prepared statements and a join, and adds the authors resource
 - [x] step-16-utilisateurs-et-hachage-bcryptjs : adds sign up, bcrypt password hashing and a public view that never exposes the hash
 - [x] step-17-authentification-jwt-et-emprunts : signs JWT tokens on login, protects the write routes and adds the borrowing cycle inside SQLite transactions
-- [ ] step-18-tests-avec-jest-et-supertest : runs unit and HTTP integration tests with Jest and Supertest on an isolated test database
+- [x] step-18-tests-avec-jest-et-supertest : runs unit and HTTP integration tests with Jest and Supertest on an isolated test database
