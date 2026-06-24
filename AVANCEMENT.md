@@ -17,6 +17,6 @@ Les dix-huit etapes du projet, dans l'ordre des branches. Une case est cochee qu
 - [x] step-13-variables-d-environnement : dotenv, .env.example et module de configuration valide au demarrage
 - [x] step-14-base-de-donnees-sqlite : connexion better-sqlite3, pragmas foreign_keys et WAL, script d'initialisation du schema
 - [x] step-15-crud-avec-sqlite : repositories SQL avec requetes preparees et jointure, ressource auteurs complete
-- [ ] step-16-utilisateurs-et-hachage-bcryptjs : inscription, hachage bcrypt avec sel et non exposition du mot de passe
+- [x] step-16-utilisateurs-et-hachage-bcryptjs : inscription, hachage bcrypt avec sel et non exposition du mot de passe
 - [ ] step-17-authentification-jwt-et-emprunts : connexion, signature et verification de jetons, autorisation par role, cycle emprunt et retour dans une transaction SQLite
 - [ ] step-18-tests-avec-jest-et-supertest : Jest en mode ESM, tests unitaires et tests HTTP avec Supertest sur une base isolee

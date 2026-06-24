@@ -1032,3 +1032,74 @@ const selectStats = db.prepare(`
 ```
 
 `SUM(disponible)` fonctionne precisement parce que la colonne vaut `0` ou `1`. Le service reutilise `obtenirParId` pour lever une 404 sur un auteur inconnu, sans quoi la requete renverrait `{ total: 0 }` et laisserait croire que l'auteur existe.
+
+
+## 16 Utilisateurs et hachage des mots de passe
+
+### Le probleme
+L'API est ouverte a tous: n'importe qui peut creer, modifier ou supprimer un livre. Avant de pouvoir restreindre quoi que ce soit, il faut savoir qui est l'appelant, donc disposer de comptes.
+
+Stocker un mot de passe est un exercice ou l'erreur se paie cher. En clair, une fuite de la base compromet tous les comptes, et souvent d'autres services, puisque les mots de passe se reutilisent. Avec un simple SHA-256, deux utilisateurs ayant le meme mot de passe obtiennent le meme condense, et des tables precalculees retrouvent les mots de passe courants en quelques secondes.
+
+### Le principe
+Un hachage est une fonction a sens unique: on peut verifier un mot de passe, jamais le retrouver. C'est exactement ce dont une authentification a besoin.
+
+Un sel est une valeur aleatoire ajoutee avant le hachage. Il rend deux hachages du meme mot de passe differents et rend les tables precalculees inutilisables. bcrypt genere ce sel lui meme et le range dans la chaine produite, ce qui evite d'avoir une colonne separee a gerer.
+
+Le cout, exprime en tours, controle la lenteur volontaire du calcul. Chaque unite double le temps: c'est ce qui rend une attaque par force brute couteuse. Le reglage se fait par environnement, bas en formation, plus eleve en production.
+
+Une regle enfin, non negociable: le condense ne doit jamais apparaitre dans une reponse HTTP ni dans un journal. La facon fiable de la tenir n'est pas la vigilance, mais la construction explicite d'une vue publique.
+
+### Dans le projet
+`bcryptjs` est installe, `BCRYPT_ROUNDS=10` rejoint `.env.example` et `.env`, et `src/config/env.js` valide la valeur entre 4 et 15. En dessous bcrypt refuse de travailler, au dessus chaque hachage prend plusieurs secondes et devient un moyen simple de saturer le serveur.
+
+`src/repositories/utilisateurs.repository.js` separe deliberement deux requetes de lecture.
+
+```js
+const selectParEmail = db.prepare(
+  'SELECT id, email, mot_de_passe_hash, role, cree_le FROM utilisateurs WHERE email = ?'
+);
+const selectParId = db.prepare('SELECT id, email, role, cree_le FROM utilisateurs WHERE id = ?');
+```
+
+Seule la premiere remonte le condense, et son unique appelant legitime est le service d'authentification.
+
+`src/services/auth.service.js` expose `inscrire({ email, motDePasse })`. Il refuse un email deja pris avec un statut 409, la requete etant bien formee et seul l'etat du serveur s'y opposant, puis hache et enregistre.
+
+```js
+const motDePasseHash = await bcrypt.hash(motDePasse, config.bcryptRounds);
+```
+
+La reponse passe par `vuePublique(utilisateur)`, qui reconstruit `{ id, email, role }` champ par champ.
+
+`src/schemas/utilisateur.schema.js` valide l'email par une expression reguliere volontairement simple et impose un mot de passe de 8 a 72 caracteres, la borne haute venant de bcrypt, qui ignore silencieusement au dela de 72 octets.
+
+`src/controllers/auth.controller.js` extrait explicitement les deux champs attendus au lieu de transmettre `req.body`. Un client qui enverrait `{ email, motDePasse, role: 'admin' }` ne peut donc pas s'auto-promouvoir.
+
+`src/routes/auth.routes.js` expose `POST /api/auth/inscription`, monte sur `/api/auth` dans `src/app.js`, et repond 201.
+
+### Piege courant
+Renvoyer l'objet utilisateur sorti de la base parce qu'il contient deja les bons champs. Le condense part alors dans la reponse, et le bug survit longtemps parce que rien ne casse.
+
+Autre piege: choisir un cout eleve sans le mesurer. Un hachage a 14 tours prend plusieurs centaines de millisecondes, et une page d'inscription un peu frequentee suffit a immobiliser la boucle d'evenements.
+
+### Exercice
+Ajouter au service une fonction `changerMotDePasse({ id, ancien, nouveau })` qui verifie l'ancien mot de passe avant d'enregistrer le nouveau.
+
+Solution.
+
+```js
+export async function changerMotDePasse({ id, ancien, nouveau }) {
+  const utilisateur = await utilisateursRepository.trouverParEmailOuId(id);
+  const correspond = await bcrypt.compare(ancien, utilisateur.mot_de_passe_hash);
+
+  if (!correspond) {
+    throw new HttpError(401, 'Identifiants invalides');
+  }
+
+  const hash = await bcrypt.hash(nouveau, config.bcryptRounds);
+  await utilisateursRepository.mettreAJourHash(id, hash);
+}
+```
+
+Deux points comptent ici. La verification de l'ancien mot de passe passe par `bcrypt.compare` et jamais par une comparaison de chaines, puisque le meme mot de passe ne produit pas deux fois le meme condense. Et le repository doit gagner une requete qui remonte le condense par identifiant, ce qui ramene la question de l'etape: garder cette lecture sensible dans une fonction unique et clairement nommee.
