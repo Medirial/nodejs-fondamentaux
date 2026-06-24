@@ -2,6 +2,7 @@ import express from 'express';
 
 import * as auteursController from '../controllers/auteurs.controller.js';
 import { asyncHandler } from '../lib/async-handler.js';
+import { authentifier } from '../middlewares/auth.js';
 import { validerCorps } from '../middlewares/validation.js';
 import { creationAuteur } from '../schemas/auteur.schema.js';
 
@@ -13,6 +14,6 @@ const router = express.Router();
 router.get('/', asyncHandler(auteursController.lister));
 router.get('/:id', asyncHandler(auteursController.obtenir));
 router.get('/:id/livres', asyncHandler(auteursController.listerLivres));
-router.post('/', validerCorps(creationAuteur), asyncHandler(auteursController.creer));
+router.post('/', authentifier, validerCorps(creationAuteur), asyncHandler(auteursController.creer));
 
 export default router;
