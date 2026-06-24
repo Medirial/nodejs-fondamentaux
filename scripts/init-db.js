@@ -1,39 +1,13 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import db from '../src/db/database.js';
 
-// Tout le schema part en une seule commande exec. CREATE TABLE IF NOT EXISTS rend le script
-// rejouable : on peut le relancer autant de fois qu'on veut sans casser une base existante.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS auteurs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    nom TEXT NOT NULL UNIQUE,
-    nationalite TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS livres (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    titre TEXT NOT NULL,
-    auteur_id INTEGER NOT NULL REFERENCES auteurs(id),
-    annee INTEGER,
-    disponible INTEGER NOT NULL DEFAULT 1,
-    cree_le TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS utilisateurs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL UNIQUE,
-    mot_de_passe_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'membre',
-    cree_le TEXT DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE IF NOT EXISTS emprunts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    livre_id INTEGER NOT NULL REFERENCES livres(id),
-    utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id),
-    emprunte_le TEXT NOT NULL DEFAULT (datetime('now')),
-    rendu_le TEXT
-  );
-`);
+// Le SQL est sorti du script pour etre partage avec la mise en place des tests. exec accepte
+// plusieurs instructions d'un coup, et CREATE TABLE IF NOT EXISTS garde le script rejouable.
+const racine = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+db.exec(readFileSync(path.join(racine, 'src', 'db', 'schema.sql'), 'utf-8'));
 
 const auteursDeDepart = [
   { nom: 'Antoine de Saint-Exupery', nationalite: 'France' },

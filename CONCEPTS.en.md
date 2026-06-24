@@ -1385,3 +1385,90 @@ router.get('/moi', authentifier, asyncHandler(async (req, res) => {
 `Number()` is required because `sub` may come back as a string and SQLite would not match
 `'3'` against an integer column. Reading the row again rather than returning `req.utilisateur`
 reflects a role changed after the token was issued, the promotion above being the first case.
+
+
+## 18 Automated testing with Jest and Supertest
+
+### The problem
+
+Seventeen steps of features are checked by hand with `curl`. That works while the last change
+is fresh in memory, and stops working the moment a refactor touches a layer used by five
+routes. Manual checking also covers the happy path only, and the interesting bugs live in
+the error paths.
+
+### The idea
+
+Two kinds of tests answer two questions. A unit test calls a function directly and inspects
+what it returns, without a server or a database, so it is instant and never flaky. An
+integration test sends a real HTTP request through the whole application, the only way to
+check that routes, middlewares and error handling are wired together.
+
+Supertest starts an ephemeral server on a free port from an exported application and closes
+it afterwards, which is possible only because `app.js` never calls `listen`, the split made
+at step 10. Tests also need their own database, otherwise a suite deletes real data.
+
+### In this project
+
+`jest` and `supertest` are dev dependencies, and `package.json` declares
+`"test": "node --experimental-vm-modules node_modules/jest/bin/jest.js"` plus a `test:watch`
+variant, the flag being the only way Jest loads native ES modules. `jest.config.js` sets
+`testEnvironment: 'node'`, an empty `transform` to disable Babel since transpiling to
+CommonJS would break `import.meta.url`, `testMatch`, `setupFiles`, and `maxWorkers: 1`
+because all suites share one SQLite file.
+
+`tests/setup/base-test.js` runs before each test file and before its imports are resolved,
+the last moment where environment variables can still be set: `NODE_ENV=test`,
+`DB_FILE=data/test.db`, `LOG_LEVEL=error`, `BCRYPT_ROUNDS=4` and a throwaway `JWT_SECRET`
+long enough to satisfy `src/config/env.js`, which otherwise throws on the very first import
+and fails every suite before a single test runs. dotenv never overwrites an existing
+variable, so these win over `.env`. The setup then opens the test database through
+`createRequire`, applies `src/db/schema.sql` and empties the tables:
+
+```js
+db.exec('DELETE FROM emprunts; DELETE FROM livres; DELETE FROM utilisateurs;');
+db.exec('DELETE FROM auteurs; DELETE FROM sqlite_sequence;');
+```
+
+Deleting rows rather than the file is deliberate: the previous suite may still hold the file
+open, and Windows then refuses to remove it. The order follows the foreign keys, children
+first. The schema itself moves out of the init script into `src/db/schema.sql`, read by both
+`scripts/init-db.js` and the test setup, and `src/app.js` skips morgan in test mode.
+
+`tests/unit/validation.test.js` covers valid and invalid bodies against `creationLivre`,
+including `auteur_id: '1'` sent as a string, the common case with HTML forms.
+`tests/unit/auth.service.test.js` checks that the returned object has no `mot_de_passe_hash`
+property, that the stored value starts with `$2` and that `bcrypt.compare` accepts it.
+
+`tests/integration/livres.test.js` uses a `beforeAll` to sign up, log in and create an
+author, then asserts the full error envelope, a 401 without a token, a 400 with details and
+a 201 followed by a read. `tests/integration/auth.test.js` covers sign up, the 409 duplicate,
+a valid login returning a three segment token and an invalid login answering 401.
+
+### Common mistake
+
+Letting the tests run against `data/bibliotheque.db`, which happens as soon as the variables
+are set after the first import of `src/config/env.js`. Running suites in parallel on a shared
+file is the other one: they wipe the database under each other and the failures look random.
+
+### Exercise
+
+Write an integration test proving that returning a book twice answers 404.
+
+Solution.
+
+```js
+test('un second retour renvoie 404', async () => {
+  const entete = { Authorization: `Bearer ${token}` };
+  const emprunt = await request(app)
+    .post('/api/emprunts').set(entete).send({ livre_id: livreId });
+  const url = `/api/emprunts/${emprunt.body.id}/retour`;
+
+  await request(app).post(url).set(entete);
+  const second = await request(app).post(url).set(entete);
+
+  expect(second.status).toBe(404);
+});
+```
+
+The test proves the `rendu_le IS NULL` guard in the repository, not just the service check.
+That guard is the one thing preventing a returned book from being made available twice.

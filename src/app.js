@@ -16,7 +16,11 @@ const app = express();
 // puis routes, puis erreurs. Deplacer une seule de ces lignes change le comportement.
 // Cote format, dev est colore et compact pour le terminal, combined suit la convention
 // Apache que savent lire les outils d'analyse de journaux en production.
-app.use(morgan(config.nodeEnv === 'development' ? 'dev' : 'combined'));
+// En test on coupe morgan : des centaines de lignes de requetes noieraient le rapport de Jest.
+// Le middleware journal reste actif, mais LOG_LEVEL=error le rend muet de son cote.
+if (config.nodeEnv !== 'test') {
+  app.use(morgan(config.nodeEnv === 'development' ? 'dev' : 'combined'));
+}
 app.use(journal);
 app.use(express.json());
 
