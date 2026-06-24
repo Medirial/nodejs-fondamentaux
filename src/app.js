@@ -5,6 +5,7 @@ import config from './config/env.js';
 import { gestionErreurs, routeInconnue } from './middlewares/erreurs.js';
 import { journal } from './middlewares/journal.js';
 import auteursRouter from './routes/auteurs.routes.js';
+import authRouter from './routes/auth.routes.js';
 import livresRouter from './routes/livres.routes.js';
 
 const app = express();
@@ -23,6 +24,7 @@ app.get('/', (req, res) => {
 
 // Chaque ressource a son routeur et son prefixe. Ajouter une ressource se resume
 // desormais a une ligne ici plus un dossier de fichiers, sans toucher au reste.
+app.use('/api/auth', authRouter);
 app.use('/api/auteurs', auteursRouter);
 app.use('/api/livres', livresRouter);
 

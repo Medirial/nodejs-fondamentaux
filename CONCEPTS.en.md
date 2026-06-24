@@ -1211,3 +1211,90 @@ export async function lireTous({ disponible, auteurId } = {}) {
 
 The service converts `req.query.auteur_id` with `Number` before passing it down, since query
 values are strings and SQLite would not match `'2'` against an integer column.
+
+
+## 16 Users and password hashing
+
+### The problem
+
+The `utilisateurs` table created at step 14 has a `mot_de_passe_hash` column, not a
+`mot_de_passe` one. Storing a password in clear text means anyone reading the database file,
+a backup or a stray log line owns every account, including the accounts users reuse
+elsewhere. Encrypting is not the answer either: it is reversible and the key would sit next
+to the data.
+
+### The idea
+
+A password is hashed, never stored. A hash is one way: the server checks a candidate by
+hashing it again and comparing, and cannot recover the original. bcrypt adds two properties a
+plain SHA-256 lacks. It generates a random salt per password and embeds it in the produced
+string, so two identical passwords give two different hashes and precomputed tables are
+useless. And it is deliberately slow, with an exponential cost factor.
+
+The second rule is about exposure: the hash column must never appear in a response or a log,
+and the reliable way to ensure it is to build the public view explicitly.
+
+### In this project
+
+`bcryptjs` is installed and `BCRYPT_ROUNDS=10` is added to `.env.example` and validated in
+`src/config/env.js`, which rejects anything outside 4 to 15. Below 4 bcrypt refuses to work,
+above 15 each hash takes seconds and becomes a way to saturate the server.
+
+`src/repositories/utilisateurs.repository.js` prepares two deliberately different selects:
+`selectParEmail` returns `mot_de_passe_hash`, `selectParId` does not.
+
+`src/services/auth.service.js` defines a local `vuePublique(utilisateur)` returning
+`{ id, email, role }`, and `inscrire` uses it:
+
+```js
+if (existant) {
+  throw new HttpError(409, 'Email deja utilise');
+}
+
+const motDePasseHash = await bcrypt.hash(motDePasse, config.bcryptRounds);
+const utilisateur = await utilisateursRepository.creer({ email, motDePasseHash });
+
+return vuePublique(utilisateur);
+```
+
+409 and not 400: the request is well formed, the server state rejects it.
+
+`src/schemas/utilisateur.schema.js` validates the email with a simple regular expression and
+requires a password of 8 to 72 characters, the upper bound coming from bcrypt, which ignores
+bytes beyond 72. `src/controllers/auth.controller.js` extracts only `email` and `motDePasse`
+from `req.body`, so a client sending `role: 'admin'` cannot promote itself, and
+`src/routes/auth.routes.js` exposes `POST /api/auth/inscription` mounted on `/api/auth`.
+
+### Common mistake
+
+Returning the raw repository row with `res.json(utilisateur)`. It works, the tests pass, and
+the API publishes every user hash. The explicit public view guards against that.
+
+Choosing a cost factor for its speed is the other mistake: `BCRYPT_ROUNDS=4` is fine in tests
+and unacceptable in production, which is why the value is configurable per environment.
+
+### Exercise
+
+Write a `changerMotDePasse(id, ancien, nouveau)` service function that checks the current
+password before replacing it.
+
+Solution.
+
+```js
+export async function changerMotDePasse(id, ancien, nouveau) {
+  const utilisateur = await utilisateursRepository.trouverParEmail(
+    (await utilisateursRepository.trouverParId(id)).email
+  );
+
+  if (!(await bcrypt.compare(ancien, utilisateur.mot_de_passe_hash))) {
+    throw new HttpError(401, 'Identifiants invalides');
+  }
+
+  const hash = await bcrypt.hash(nouveau, config.bcryptRounds);
+  await utilisateursRepository.mettreAJourHash(id, hash);
+}
+```
+
+The double lookup is the cost of splitting the selects, and it is the signal that a dedicated
+`trouverHashParId` belongs in the repository. Checking the current password matters even for
+an authenticated user, since a stolen token should not be enough to lock the owner out.
