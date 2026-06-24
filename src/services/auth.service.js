@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 
 import config from '../config/env.js';
 import { HttpError } from '../lib/erreurs.js';
@@ -28,4 +29,31 @@ export async function inscrire({ email, motDePasse }) {
   const utilisateur = await utilisateursRepository.creer({ email, motDePasseHash });
 
   return vuePublique(utilisateur);
+}
+
+export async function connecter({ email, motDePasse }) {
+  const utilisateur = await utilisateursRepository.trouverParEmail(email);
+
+  // Email inconnu et mot de passe faux renvoient exactement la meme erreur. Repondre
+  // "compte inexistant" transformerait le formulaire de connexion en outil pour savoir
+  // qui est inscrit sur le site.
+  if (!utilisateur) {
+    throw new HttpError(401, 'Identifiants invalides');
+  }
+
+  const correspond = await bcrypt.compare(motDePasse, utilisateur.mot_de_passe_hash);
+
+  if (!correspond) {
+    throw new HttpError(401, 'Identifiants invalides');
+  }
+
+  // Le contenu du jeton est lisible par tous, seule la signature est protegee. On y met
+  // le strict necessaire pour identifier et autoriser, jamais le hash ni de donnee privee.
+  const token = jwt.sign(
+    { sub: utilisateur.id, email: utilisateur.email, role: utilisateur.role },
+    config.jwtSecret,
+    { expiresIn: config.jwtExpiresIn }
+  );
+
+  return { token, utilisateur: vuePublique(utilisateur) };
 }

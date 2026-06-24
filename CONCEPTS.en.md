@@ -1298,3 +1298,90 @@ export async function changerMotDePasse(id, ancien, nouveau) {
 The double lookup is the cost of splitting the selects, and it is the signal that a dedicated
 `trouverHashParId` belongs in the repository. Checking the current password matters even for
 an authenticated user, since a stolen token should not be enough to lock the owner out.
+
+
+## 17 JWT authentication, protected routes and SQLite transactions
+
+### The problem
+
+Signing up is useless if nothing distinguishes a logged in user from an anonymous one. HTTP
+is stateless, so the client must prove its identity on every request, and server side
+sessions need shared storage as soon as there is more than one process. Being authenticated
+is also not the same as being allowed. Borrowing adds a second problem: it touches two
+tables, and half of that work landing in the database is worse than none of it.
+
+### The idea
+
+A JSON Web Token is a signed payload the server hands to the client at login. The client
+sends it back in the `Authorization: Bearer <token>` header, and the server verifies the
+signature with its secret. Nothing is stored server side, which is the whole point. A token
+is signed, not encrypted: its payload is base64 and anyone can decode it, so it may carry an
+identifier and a role but never a secret. Verification also checks expiry. Authentication and
+authorization are then two middlewares: the first answers 401, meaning the server does not
+know who you are, the second answers 403, meaning it knows and refuses.
+
+The second concept of this step is a database one: a transaction runs several writes as a
+single all or nothing unit, committed together or rolled back together.
+
+### In this project
+
+`jsonwebtoken` is installed, `JWT_SECRET` and `JWT_EXPIRES_IN=1h` join `.env.example`, and
+`src/config/env.js` refuses to start if the secret is shorter than 16 characters, with no
+default value, because a fallback secret always reaches production unnoticed.
+
+`connecter` in `src/services/auth.service.js` compares with `bcrypt.compare` and throws
+`HttpError(401, 'Identifiants invalides')` for both an unknown email and a wrong password,
+so the login form never reveals who is registered. `POST /api/auth/connexion` answers 200,
+not 201: nothing was created.
+
+```js
+const token = jwt.sign(
+  { sub: utilisateur.id, email: utilisateur.email, role: utilisateur.role },
+  config.jwtSecret,
+  { expiresIn: config.jwtExpiresIn }
+);
+```
+
+`src/middlewares/auth.js` exports `authentifier`, which splits the header, calls `jwt.verify`,
+stores the payload in `req.utilisateur` and separates an expired token from an invalid one.
+`autoriser(...roles)` answers 403 on a role mismatch and always runs after `authentifier`.
+
+In `src/routes/livres.routes.js` the `GET` routes stay public, `POST` and `PUT` require
+`authentifier`, and `DELETE` also requires `autoriser('admin')`. No route hands out that role:
+the repository defaults `role` to `membre` on sign up and the controller reads only the email
+and the password from the body. Reaching the delete route means promoting an account in
+`data/bibliotheque.db` by hand, then logging in again to get a token carrying the new role.
+
+```sql
+UPDATE utilisateurs SET role = 'admin' WHERE email = 'me@example.com';
+```
+
+The borrowing resource reuses the pattern. `src/repositories/emprunts.repository.js` wraps its
+writes in `db.transaction`, so inserting a loan and setting `disponible = 0` either both happen
+or neither does. Returning matches on `rendu_le IS NULL`, and `changes === 0` becomes a
+`nonTrouve(...)`, while a book already out gets `new HttpError(409, ...)`: only 404 and 400 have
+shortcuts, a conflict being specific here. `src/app.js` mounts the router behind `authentifier`.
+
+### Common mistake
+
+Taking the borrower identity from the request body. `src/schemas/emprunt.schema.js` contains
+only `livre_id` for that reason: the user comes from `req.utilisateur.sub`, otherwise anyone
+could borrow in someone else's name. Putting a secret in a readable payload is the other one.
+
+### Exercise
+
+Add a `GET /api/auth/moi` route returning the profile of the logged in user.
+
+Solution. `trouverParId` already exists in `src/repositories/utilisateurs.repository.js` and
+returns a row without `mot_de_passe_hash`.
+
+```js
+router.get('/moi', authentifier, asyncHandler(async (req, res) => {
+  const utilisateur = await utilisateursRepository.trouverParId(Number(req.utilisateur.sub));
+  res.status(200).json(utilisateur);
+}));
+```
+
+`Number()` is required because `sub` may come back as a string and SQLite would not match
+`'3'` against an integer column. Reading the row again rather than returning `req.utilisateur`
+reflects a role changed after the token was issued, the promotion above being the first case.

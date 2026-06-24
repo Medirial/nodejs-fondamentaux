@@ -1103,3 +1103,85 @@ export async function changerMotDePasse({ id, ancien, nouveau }) {
 ```
 
 Deux points comptent ici. La verification de l'ancien mot de passe passe par `bcrypt.compare` et jamais par une comparaison de chaines, puisque le meme mot de passe ne produit pas deux fois le meme condense. Et le repository doit gagner une requete qui remonte le condense par identifiant, ce qui ramene la question de l'etape: garder cette lecture sensible dans une fonction unique et clairement nommee.
+
+
+## 17 Authentification par JWT, routes protegees et transactions SQLite
+
+### Le probleme
+Des comptes existent, mais aucune route n'en tient compte. Il manque le mecanisme qui permet a un client de prouver son identite a chaque requete.
+
+HTTP est sans etat: le serveur ne se souvient de rien entre deux appels. Redemander l'email et le mot de passe a chaque requete obligerait a les stocker cote client et a les rehacher a chaque fois. Garder une session en memoire du serveur, de son cote, lie l'utilisateur a un processus precis. Il faut aussi distinguer deux refus differents: celui adresse a un inconnu et celui adresse a un utilisateur identifie mais sans droit suffisant.
+
+Une derniere difficulte apparait avec les emprunts: un emprunt met a jour deux tables, et une seule des deux ecritures qui aboutit laisse la base incoherente.
+
+### Le principe
+Un JWT est un jeton en trois parties separees par des points: un entete, une charge utile et une signature. Les deux premieres sont du base64, lisibles par n'importe qui. Seule la signature est protegee par le secret du serveur.
+
+La consequence est directe: un jeton garantit l'integrite, jamais la confidentialite. On y met le strict necessaire pour identifier et autoriser, jamais un condense de mot de passe ni une donnee privee.
+
+Le serveur signe a la connexion et se contente ensuite de verifier. Aucun stockage de session n'est necessaire, ce qui est tout l'interet du procede. Le jeton voyage dans l'en-tete `Authorization` au format `Bearer <jeton>`, defini par la norme HTTP, et une date d'expiration limite les degats en cas de vol. Cote statuts, 401 signifie que le serveur ne sait pas qui appelle, 403 qu'il le sait et refuse quand meme.
+
+Une transaction, de son cote, groupe plusieurs ecritures en une operation tout ou rien: soit toutes sont validees, soit la base revient a son etat initial.
+
+### Dans le projet
+`jsonwebtoken` est installe, `JWT_SECRET` et `JWT_EXPIRES_IN=1h` rejoignent la configuration, et `src/config/env.js` refuse de demarrer si le secret fait moins de seize caracteres. Aucune valeur par defaut n'est prevue: une valeur de repli finit toujours par arriver en production sans que personne ne s'en apercoive.
+
+`src/services/auth.service.js` gagne `connecter({ email, motDePasse })`.
+
+```js
+const token = jwt.sign(
+  { sub: utilisateur.id, email: utilisateur.email, role: utilisateur.role },
+  config.jwtSecret,
+  { expiresIn: config.jwtExpiresIn }
+);
+```
+
+Un email inconnu et un mot de passe faux donnent exactement la meme erreur, `HttpError(401, 'Identifiants invalides')`. Repondre "compte inexistant" transformerait le formulaire de connexion en outil pour savoir qui est inscrit.
+
+`src/middlewares/auth.js` expose `authentifier`, qui decoupe l'en-tete, appelle `jwt.verify` et place le contenu dans `req.utilisateur`, en distinguant le jeton expire du jeton invalide. Il expose aussi `autoriser(...roles)`, middleware parametre qui leve une 403 si le role ne figure pas dans la liste.
+
+Les routes de lecture des livres et des auteurs restent publiques, les ecritures passent derriere `authentifier`, et la suppression d'un livre exige en plus le role `admin`. Aucune route ne cree ce role: le repository applique la valeur par defaut `membre` a l'inscription et le controleur n'extrait du corps que l'email et le mot de passe, ce qui interdit l'auto-promotion. Pour atteindre `DELETE /api/livres/:id`, il faut donc promouvoir un compte directement dans `data/bibliotheque.db`, puis se reconnecter afin d'obtenir un jeton portant le nouveau role.
+
+```sql
+UPDATE utilisateurs SET role = 'admin' WHERE email = 'moi@exemple.fr';
+```
+
+La ressource emprunts suit le patron habituel. `POST /api/emprunts` prend `{ livre_id }` dans le corps et l'utilisateur dans le jeton, refuse un livre deja emprunte avec une 409 et passe `disponible` a `0`. `POST /api/emprunts/:id/retour` renseigne `rendu_le` et repasse le livre disponible. `GET /api/emprunts/mes` liste les emprunts du compte connecte avec le titre par jointure. Le routeur entier est monte derriere `authentifier` dans `src/app.js`.
+
+Cote erreurs, `src/services/emprunts.service.js` leve `nonTrouve('Emprunt introuvable ou deja rendu')` pour le 404 mais garde `new HttpError(409, 'Ce livre est deja emprunte')` pour le conflit. `src/lib/erreurs.js` ne definit de raccourci que pour les deux statuts que toutes les ressources rencontrent, 404 et 400; un livre deja emprunte est une regle propre a cette ressource et ne justifie pas une fabrique de plus.
+
+Le second concept a retenir de cette etape est la, cote base de donnees: `src/repositories/emprunts.repository.js` groupe ses deux ecritures dans une transaction SQLite, la premiere du projet.
+
+```js
+const creerTransaction = db.transaction((livreId, utilisateurId) => {
+  const resultat = insertEmprunt.run({ livre_id: livreId, utilisateur_id: utilisateurId });
+  majDisponibilite.run(0, livreId);
+  return resultat.lastInsertRowid;
+});
+```
+
+Sans transaction, un emprunt pourrait etre enregistre sur un livre reste marque disponible. Le retour est bati sur le meme modele.
+
+### Piege courant
+Lire l'identifiant de l'emprunteur dans le corps de la requete. N'importe qui pourrait alors emprunter au nom d'un autre en changeant un chiffre dans son JSON. `src/schemas/emprunt.schema.js` ne contient donc que `livre_id`, et l'utilisateur vient de `req.utilisateur.sub`.
+
+Autre piege: croire qu'un JWT peut etre revoque. Tant qu'il n'a pas expire, il reste valable, meme si le compte a ete supprime entre temps. Les durees courtes et les jetons de rafraichissement existent pour cette raison.
+
+### Exercice
+Interdire a un utilisateur de rendre un emprunt qui appartient a quelqu'un d'autre.
+
+Solution. Le repository expose deja `trouverParId(id)`, qui renvoie la ligne complete, donc `utilisateur_id` et `rendu_le` compris. Le service la relit avant de deleguer le retour.
+
+```js
+export async function rendre(empruntId, utilisateurId) {
+  const emprunt = await empruntsRepository.trouverParId(empruntId);
+
+  if (!emprunt || emprunt.utilisateur_id !== utilisateurId || emprunt.rendu_le) {
+    throw nonTrouve('Emprunt introuvable ou deja rendu');
+  }
+
+  return empruntsRepository.rendre(empruntId);
+}
+```
+
+Le controleur passe desormais `Number(req.utilisateur.sub)` en second argument. Le choix d'une 404 plutot que d'une 403 est delibere: une 403 confirmerait a un inconnu l'existence de l'emprunt vise, alors qu'une 404 ne dit rien du tout.

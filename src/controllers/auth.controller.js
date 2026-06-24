@@ -11,3 +11,14 @@ export async function inscription(req, res) {
 
   res.status(201).json(utilisateur);
 }
+
+export async function connexion(req, res) {
+  const resultat = await authService.connecter({
+    email: req.body.email,
+    motDePasse: req.body.motDePasse
+  });
+
+  // 200 et non 201 : la connexion ne cree aucune ressource cote serveur. Le jeton n'est
+  // stocke nulle part, il se suffit a lui-meme, c'est tout l'interet d'un JWT.
+  res.status(200).json(resultat);
+}

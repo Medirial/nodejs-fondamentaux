@@ -3,9 +3,11 @@ import morgan from 'morgan';
 
 import config from './config/env.js';
 import { gestionErreurs, routeInconnue } from './middlewares/erreurs.js';
+import { authentifier } from './middlewares/auth.js';
 import { journal } from './middlewares/journal.js';
 import auteursRouter from './routes/auteurs.routes.js';
 import authRouter from './routes/auth.routes.js';
+import empruntsRouter from './routes/emprunts.routes.js';
 import livresRouter from './routes/livres.routes.js';
 
 const app = express();
@@ -27,6 +29,11 @@ app.get('/', (req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/auteurs', auteursRouter);
 app.use('/api/livres', livresRouter);
+
+// authentifier est passe en deuxieme argument de app.use : il s'applique a toutes les routes
+// du routeur des emprunts sans exception. Pour les livres et les auteurs on protege au cas
+// par cas, puisque la consultation doit rester ouverte a tout le monde.
+app.use('/api/emprunts', authentifier, empruntsRouter);
 
 app.use(routeInconnue);
 app.use(gestionErreurs);

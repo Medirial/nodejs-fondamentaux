@@ -2,6 +2,7 @@ import express from 'express';
 
 import * as livresController from '../controllers/livres.controller.js';
 import { asyncHandler } from '../lib/async-handler.js';
+import { authentifier, autoriser } from '../middlewares/auth.js';
 import { validerCorps } from '../middlewares/validation.js';
 import { creationLivre, miseAJourLivre } from '../schemas/livre.schema.js';
 
@@ -12,11 +13,13 @@ const router = express.Router();
 router.get('/', asyncHandler(livresController.lister));
 router.get('/:id', asyncHandler(livresController.obtenir));
 
-// La validation s'intercale avant le controleur. Si le corps est invalide elle n'appelle
-// jamais next() sans erreur, donc le controleur n'est meme pas execute et peut faire
-// confiance a req.body. Pas d'asyncHandler ici, ce middleware est synchrone.
-router.post('/', validerCorps(creationLivre), asyncHandler(livresController.creer));
-router.put('/:id', validerCorps(miseAJourLivre), asyncHandler(livresController.modifier));
-router.delete('/:id', asyncHandler(livresController.supprimer));
+// Lecture publique, ecriture reservee aux comptes connectes. L'ordre des middlewares compte :
+// authentifier d'abord, sinon on validerait le corps d'une requete qu'on va rejeter en 401,
+// puis validerCorps, qui n'appelle jamais next() sans erreur si le corps est invalide et
+// laisse donc le controleur faire confiance a req.body. Il reste synchrone, pas d'asyncHandler.
+// La suppression exige en plus le role admin, cree directement en base pour l'instant.
+router.post('/', authentifier, validerCorps(creationLivre), asyncHandler(livresController.creer));
+router.put('/:id', authentifier, validerCorps(miseAJourLivre), asyncHandler(livresController.modifier));
+router.delete('/:id', authentifier, autoriser('admin'), asyncHandler(livresController.supprimer));
 
 export default router;
